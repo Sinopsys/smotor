@@ -49,12 +49,44 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun play(torrent: Torrent, file: TorrentFile) {
+        val subtitles = subtitlesFor(torrent, file)
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra(PlayerActivity.EXTRA_URL, Api.streamUrl(torrent, file))
-                .putExtra(PlayerActivity.EXTRA_TITLE, file.path.substringAfterLast('/'))
+                .putExtra(PlayerActivity.EXTRA_TITLE, file.path.substringAfterLast('/').substringBeforeLast('.'))
+                .putExtra(PlayerActivity.EXTRA_TORRENT_ID, torrent.id)
+                .putExtra(PlayerActivity.EXTRA_FILE_INDEX, file.index)
+                .putExtra(PlayerActivity.EXTRA_SUBTITLE_URLS, subtitles.map { Api.streamUrl(torrent, it) + "#." + it.extension }.toTypedArray())
+                .putExtra(PlayerActivity.EXTRA_SUBTITLE_LABELS, subtitles.map { subtitleLabel(it, file) }.toTypedArray())
         )
     }
+}
+
+private val subtitleExtensions = setOf("srt", "vtt", "ass", "ssa")
+
+private val TorrentFile.extension: String get() = path.substringAfterLast('.', "").lowercase()
+private val TorrentFile.baseName: String get() = path.substringAfterLast('/').substringBeforeLast('.')
+
+/**
+ * Subtitle files that belong to a video: named after it ("Film.ru.srt" next to
+ * "Film.mkv"), or every subtitle file when the torrent has a single video.
+ */
+private fun subtitlesFor(torrent: Torrent, video: TorrentFile): List<TorrentFile> {
+    val all = torrent.files.filter { it.extension in subtitleExtensions }
+    val named = all.filter { it.baseName.startsWith(video.baseName, ignoreCase = true) }
+    return if (named.isEmpty() && torrent.videos.size == 1) all else named
+}
+
+/** "Film.ru.srt" for "Film.mkv" becomes "Русский"; anything unrecognised keeps its file name. */
+private fun subtitleLabel(subtitle: TorrentFile, video: TorrentFile): String {
+    val tag = subtitle.baseName.removePrefix(video.baseName).trim('.', ' ', '_', '-')
+    if (tag.length in 2..3) {
+        val name = java.util.Locale.forLanguageTag(tag).getDisplayLanguage(java.util.Locale("ru"))
+        if (name.isNotEmpty() && !name.equals(tag, ignoreCase = true)) {
+            return name.replaceFirstChar { it.titlecase(java.util.Locale("ru")) }
+        }
+    }
+    return tag.ifEmpty { subtitle.baseName }
 }
 
 @Composable
