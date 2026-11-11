@@ -1,0 +1,24 @@
+# Build environment for the TV app: JDK, Android SDK and Gradle, so that none of
+# them has to be installed on the host. Used by ../Makefile (target tv).
+FROM eclipse-temurin:17-jdk
+
+RUN apt-get update && apt-get install -y --no-install-recommends unzip curl && rm -rf /var/lib/apt/lists/*
+
+ENV ANDROID_HOME=/opt/android-sdk
+RUN curl -fsSL -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+ && mkdir -p $ANDROID_HOME/cmdline-tools \
+ && unzip -q /tmp/tools.zip -d $ANDROID_HOME/cmdline-tools \
+ && mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest \
+ && rm /tmp/tools.zip \
+ && yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null \
+ && $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+
+ARG GRADLE_VERSION=8.10.2
+RUN curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip \
+ && unzip -q /tmp/gradle.zip -d /opt && rm /tmp/gradle.zip \
+ && ln -s /opt/gradle-${GRADLE_VERSION}/bin/gradle /usr/local/bin/gradle
+
+# Caches live in a volume mounted here; world-writable so the build can run as the host user.
+RUN mkdir -p /cache && chmod 777 /cache
+ENV GRADLE_USER_HOME=/cache/gradle ANDROID_USER_HOME=/cache/android
+WORKDIR /src

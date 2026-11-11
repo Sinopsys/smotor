@@ -1,0 +1,13 @@
+# smotor server. Host networking keeps the torrent port reachable and puts the
+# API on the LAN at http://<this machine>:8090.
+services:
+  server:
+    build: ./server
+    image: smotor-server
+    network_mode: host
+    env_file: .env
+    volumes:
+      - data:/data
+
+volumes:
+  data:

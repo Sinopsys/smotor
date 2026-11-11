@@ -1,0 +1,230 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+)
+
+// readahead is how far past the playback position the engine keeps downloading.
+const readahead = 48 << 20
+
+var videoExt = map[string]string{
+	".mkv":  "video/x-matroska",
+	".mp4":  "video/mp4",
+	".m4v":  "video/mp4",
+	".mov":  "video/quicktime",
+	".avi":  "video/x-msvideo",
+	".webm": "video/webm",
+	".ts":   "video/mp2t",
+	".m2ts": "video/mp2t",
+	".mpg":  "video/mpeg",
+	".mpeg": "video/mpeg",
+	".ogv":  "video/ogg",
+	".wmv":  "video/x-ms-wmv",
+}
+
+var ErrNotFound = errors.New("torrent not found")
+var ErrNoMetadata = errors.New("torrent metadata is not downloaded yet")
+
+// Engine wraps the torrent client. Nothing is downloaded until a file is
+// actually being read, and then only around the reader's position.
+type Engine struct {
+	client   *torrent.Client
+	cacheDir string
+
+	mu    sync.Mutex
+	rates map[metainfo.Hash]*rate
+	stop  chan struct{}
+}
+
+type rate struct {
+	lastBytes int64
+	perSecond int64
+}
+
+type FileInfo struct {
+	Index int    `json:"index"`
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+	Video bool   `json:"video"`
+}
+
+type TorrentInfo struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Ready        bool       `json:"ready"` // metadata is known, files can be listed and played
+	Size         int64      `json:"size"`
+	Completed    int64      `json:"completed"`
+	Peers        int        `json:"peers"`
+	Seeders      int        `json:"seeders"`
+	DownloadRate int64      `json:"downloadRate"` // bytes per second
+	Files        []FileInfo `json:"files"`
+}
+
+func NewEngine(cacheDir string) (*Engine, error) {
+	cfg := torrent.NewDefaultClientConfig()
+	cfg.DataDir = cacheDir
+	cfg.Seed = false
+	cfg.ListenPort = 42069
+	client, err := torrent.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{
+		client:   client,
+		cacheDir: cacheDir,
+		rates:    map[metainfo.Hash]*rate{},
+		stop:     make(chan struct{}),
+	}
+	go e.sampleRates()
+	return e, nil
+}
+
+func (e *Engine) Close() {
+	close(e.stop)
+	e.client.Close()
+}
+
+// Add registers a magnet link and returns the torrent id (hex info hash).
+// It does not wait for metadata.
+func (e *Engine) Add(magnet string) (string, error) {
+	t, err := e.client.AddMagnet(strings.TrimSpace(magnet))
+	if err != nil {
+		return "", fmt.Errorf("bad magnet link: %w", err)
+	}
+	return t.InfoHash().HexString(), nil
+}
+
+func (e *Engine) find(id string) (*torrent.Torrent, error) {
+	var h metainfo.Hash
+	if err := h.FromHexString(id); err != nil {
+		return nil, ErrNotFound
+	}
+	t, ok := e.client.Torrent(h)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return t, nil
+}
+
+// Remove drops the torrent and deletes whatever it downloaded.
+func (e *Engine) Remove(id string) error {
+	t, err := e.find(id)
+	if err != nil {
+		return err
+	}
+	var dataPath string
+	if info := t.Info(); info != nil {
+		// The torrent's data lives in cacheDir/<name>. The name comes from the
+		// network, so only delete when it resolves to a direct child of cacheDir.
+		candidate := filepath.Join(e.cacheDir, info.BestName())
+		if filepath.Dir(candidate) == filepath.Clean(e.cacheDir) {
+			dataPath = candidate
+		}
+	}
+	t.Drop()
+	e.mu.Lock()
+	delete(e.rates, t.InfoHash())
+	e.mu.Unlock()
+	if dataPath != "" {
+		return os.RemoveAll(dataPath)
+	}
+	return nil
+}
+
+func (e *Engine) List() []TorrentInfo {
+	torrents := e.client.Torrents()
+	out := make([]TorrentInfo, 0, len(torrents))
+	for _, t := range torrents {
+		out = append(out, e.describe(t))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (e *Engine) describe(t *torrent.Torrent) TorrentInfo {
+	stats := t.Stats()
+	info := TorrentInfo{
+		ID:      t.InfoHash().HexString(),
+		Name:    t.Name(),
+		Peers:   stats.ActivePeers,
+		Seeders: stats.ConnectedSeeders,
+		Files:   []FileInfo{},
+	}
+	e.mu.Lock()
+	if r := e.rates[t.InfoHash()]; r != nil {
+		info.DownloadRate = r.perSecond
+	}
+	e.mu.Unlock()
+
+	if t.Info() == nil {
+		return info
+	}
+	info.Ready = true
+	info.Size = t.Length()
+	info.Completed = t.BytesCompleted()
+	for i, f := range t.Files() {
+		_, video := videoExt[strings.ToLower(filepath.Ext(f.Path()))]
+		info.Files = append(info.Files, FileInfo{Index: i, Path: f.DisplayPath(), Size: f.Length(), Video: video})
+	}
+	return info
+}
+
+// OpenFile returns a seekable reader over one file of the torrent. Reading
+// blocks until the needed pieces arrive; pieces near the position get priority.
+func (e *Engine) OpenFile(id string, index int) (torrent.Reader, string, error) {
+	t, err := e.find(id)
+	if err != nil {
+		return nil, "", err
+	}
+	if t.Info() == nil {
+		return nil, "", ErrNoMetadata
+	}
+	files := t.Files()
+	if index < 0 || index >= len(files) {
+		return nil, "", ErrNotFound
+	}
+	f := files[index]
+	r := f.NewReader()
+	r.SetResponsive()
+	r.SetReadahead(readahead)
+	contentType := videoExt[strings.ToLower(filepath.Ext(f.Path()))]
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	return r, contentType, nil
+}
+
+func (e *Engine) sampleRates() {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-e.stop:
+			return
+		case <-tick.C:
+		}
+		for _, t := range e.client.Torrents() {
+			stats := t.Stats()
+			now := stats.BytesReadUsefulData.Int64()
+			e.mu.Lock()
+			r := e.rates[t.InfoHash()]
+			if r == nil {
+				r = &rate{lastBytes: now}
+				e.rates[t.InfoHash()] = r
+			}
+			r.perSecond = now - r.lastBytes
+			r.lastBytes = now
+			e.mu.Unlock()
+		}
+	}
+}

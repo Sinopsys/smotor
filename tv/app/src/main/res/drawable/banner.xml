@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder launcher banner (320x180): dark tile with an amber play mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#15171C" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#F5B83D" android:pathData="M136,58l60,32l-60,32z" />
+</vector>

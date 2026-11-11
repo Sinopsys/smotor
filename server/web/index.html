@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>smotor</title>
+<style>
+  :root { color-scheme: dark; --bg:#101114; --card:#1a1c21; --line:#2a2d35; --text:#e8e9ec; --dim:#8d919c; --accent:#f5b83d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 20px; letter-spacing:.02em; }
+  form { display:flex; gap:8px; }
+  input { flex:1; min-width:0; padding:12px 14px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; }
+  button { padding:12px 18px; border-radius:10px; border:0; background:var(--accent); color:#1b1400; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--dim); border:1px solid var(--line); font-weight:400; padding:6px 12px; }
+  #message { min-height:24px; margin:8px 2px 16px; color:var(--dim); font-size:14px; }
+  #message.error { color:#ff7b72; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:10px; }
+  .head { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; }
+  .name { font-weight:600; overflow-wrap:anywhere; }
+  .meta { color:var(--dim); font-size:14px; margin-top:4px; }
+  ul { margin:10px 0 0; padding:0; list-style:none; font-size:14px; color:var(--dim); }
+  li { padding:3px 0; overflow-wrap:anywhere; }
+  .empty { color:var(--dim); text-align:center; padding:40px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>smotor</h1>
+  <form id="add">
+    <input id="magnet" name="magnet" placeholder="magnet:?xt=urn:btih:…" autocomplete="off" required>
+    <button>Добавить</button>
+  </form>
+  <div id="message"></div>
+  <div id="list"></div>
+</main>
+<script>
+const list = document.getElementById('list');
+const message = document.getElementById('message');
+
+function size(bytes) {
+  const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+  return bytes.toFixed(i < 2 ? 0 : 1) + ' ' + units[i];
+}
+
+function say(text, isError) {
+  message.textContent = text;
+  message.className = isError ? 'error' : '';
+}
+
+function render(torrents) {
+  list.replaceChildren();
+  if (!torrents.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'Пока пусто. Вставь магнет-ссылку выше — раздача появится здесь и на телевизоре.';
+    list.append(empty);
+    return;
+  }
+  for (const t of torrents) {
+    const item = document.createElement('div');
+    item.className = 'item';
+
+    const head = document.createElement('div');
+    head.className = 'head';
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = t.name || t.id;
+    const remove = document.createElement('button');
+    remove.className = 'ghost';
+    remove.textContent = 'Удалить';
+    remove.onclick = async () => {
+      if (!confirm('Удалить раздачу и скачанные файлы?')) return;
+      const res = await fetch('/api/torrents/' + t.id, { method: 'DELETE' });
+      if (!res.ok) say('Не удалось удалить', true);
+      refresh();
+    };
+    head.append(name, remove);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = t.ready
+      ? `${size(t.completed)} из ${size(t.size)} · сидов ${t.seeders} · пиров ${t.peers} · ${size(t.downloadRate)}/с`
+      : `получаю описание раздачи… пиров ${t.peers}`;
+
+    item.append(head, meta);
+    const videos = t.files.filter(f => f.video);
+    if (videos.length) {
+      const files = document.createElement('ul');
+      for (const f of videos) {
+        const li = document.createElement('li');
+        li.textContent = `${f.path} — ${size(f.size)}`;
+        files.append(li);
+      }
+      item.append(files);
+    }
+    list.append(item);
+  }
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/torrents');
+    render(await res.json());
+  } catch (e) {
+    say('Сервер не отвечает', true);
+  }
+}
+
+document.getElementById('add').onsubmit = async (event) => {
+  event.preventDefault();
+  const input = document.getElementById('magnet');
+  const res = await fetch('/api/torrents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ magnet: input.value }),
+  });
+  if (res.ok) {
+    input.value = '';
+    say('Добавлено');
+  } else {
+    const body = await res.json().catch(() => ({}));
+    say(body.error || 'Не удалось добавить', true);
+  }
+  refresh();
+};
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
