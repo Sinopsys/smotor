@@ -8,9 +8,20 @@ import java.net.URL
 
 data class TorrentFile(val index: Int, val path: String, val size: Long, val video: Boolean)
 
+/** Poster, description and friends, when the server found the title in its catalogue. */
+data class Meta(
+    val title: String,
+    val year: Int,
+    val overview: String,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+    val rating: Double,
+)
+
 data class Torrent(
     val id: String,
     val name: String,
+    val meta: Meta?,
     val ready: Boolean,
     val size: Long,
     val completed: Long,
@@ -20,6 +31,7 @@ data class Torrent(
     val files: List<TorrentFile>,
 ) {
     val videos: List<TorrentFile> get() = files.filter { it.video }
+    val title: String get() = meta?.title ?: name.ifEmpty { id }
 }
 
 /** Talks to smotor-server. */
@@ -43,9 +55,20 @@ object Api {
     private fun parse(array: JSONArray): List<Torrent> = List(array.length()) { i ->
         val t = array.getJSONObject(i)
         val files = t.getJSONArray("files")
+        val meta = t.optJSONObject("meta")?.let { m ->
+            Meta(
+                title = m.getString("title"),
+                year = m.optInt("year"),
+                overview = m.optString("overview"),
+                posterUrl = m.optString("poster").takeIf { it.isNotEmpty() }?.let { baseUrl + it },
+                backdropUrl = m.optString("backdrop").takeIf { it.isNotEmpty() }?.let { baseUrl + it },
+                rating = m.optDouble("rating", 0.0),
+            )
+        }
         Torrent(
             id = t.getString("id"),
             name = t.getString("name"),
+            meta = meta,
             ready = t.getBoolean("ready"),
             size = t.getLong("size"),
             completed = t.getLong("completed"),

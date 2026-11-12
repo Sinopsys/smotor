@@ -308,7 +308,7 @@ private fun SeekIndicator(flash: SeekFlash?, forward: Boolean, modifier: Modifie
                     }
                 }
                 Text(
-                    "$seconds ${secondsWord(seconds)}", color = Color.White, fontSize = 16.sp,
+                    seekLabel(seconds), color = Color.White, fontSize = 16.sp,
                     fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp),
                 )
             }
@@ -403,6 +403,14 @@ private fun TrackPanel(c: PlayerController) {
             }
         }
     }
+}
+
+/** "10 секунд", then "1 мин 30 с", "20 мин" once the jump is a minute or more. */
+private fun seekLabel(seconds: Int): String {
+    if (seconds < 60) return "$seconds ${secondsWord(seconds)}"
+    val minutes = seconds / 60
+    val rest = seconds % 60
+    return if (rest == 0) "$minutes мин" else "$minutes мин $rest с"
 }
 
 private fun secondsWord(n: Int): String {

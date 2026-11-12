@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"net/http"
@@ -44,6 +45,16 @@ func main() {
 	log.Printf("restored %d torrent(s), listening on %s", len(saved), *listen)
 
 	api := &API{engine: engine, store: store}
+	if token := os.Getenv("TMDB_TOKEN"); token != "" {
+		imageDir := filepath.Join(*dataDir, "images")
+		if err := os.MkdirAll(imageDir, 0o755); err != nil {
+			log.Fatalf("create image dir: %v", err)
+		}
+		api.catalog = NewCatalog(engine, store, NewTMDB(token), imageDir)
+		go api.catalog.Run(context.Background())
+	} else {
+		log.Print("TMDB_TOKEN is not set: no posters or descriptions")
+	}
 	if err := http.ListenAndServe(*listen, api.Routes()); err != nil {
 		log.Fatal(err)
 	}

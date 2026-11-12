@@ -18,7 +18,7 @@ tv-image:      ## build the Android build environment (once)
 	docker build -f tv/Dockerfile.build -t smotor-tv-build tv
 
 tv:            ## build the TV app
-	docker run --rm -u $$(id -u):$$(id -g) -v "$(CURDIR)/tv":/src -v smotor-tv-cache:/cache \
+	docker run --rm --network host -u $$(id -u):$$(id -g) -v "$(CURDIR)/tv":/src -v smotor-tv-cache:/cache \
 		smotor-tv-build gradle --no-daemon -q assembleDebug
 
 install: tv    ## build the TV app and install it on the TV

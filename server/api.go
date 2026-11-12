@@ -15,8 +15,15 @@ import (
 var webFiles embed.FS
 
 type API struct {
-	engine *Engine
-	store  *Store
+	engine  *Engine
+	store   *Store
+	catalog *Catalog // nil when no TMDB token is configured
+}
+
+// torrentView is a torrent as the clients see it: engine state plus metadata.
+type torrentView struct {
+	TorrentInfo
+	Meta *Meta `json:"meta,omitempty"`
 }
 
 func (a *API) Routes() http.Handler {
@@ -26,6 +33,9 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/torrents/{id}", a.deleteTorrent)
 	mux.HandleFunc("GET /stream/{id}/{file}", a.stream)
 	mux.HandleFunc("HEAD /stream/{id}/{file}", a.stream)
+	if a.catalog != nil {
+		mux.HandleFunc("GET /api/image/{size}/{file}", a.catalog.ServeImage)
+	}
 
 	web, err := fs.Sub(webFiles, "web")
 	if err != nil {
@@ -36,7 +46,16 @@ func (a *API) Routes() http.Handler {
 }
 
 func (a *API) listTorrents(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.engine.List())
+	meta, err := a.store.AllMeta()
+	if err != nil {
+		log.Printf("load metadata: %v", err)
+	}
+	torrents := a.engine.List()
+	views := make([]torrentView, len(torrents))
+	for i, t := range torrents {
+		views[i] = torrentView{TorrentInfo: t, Meta: meta[t.ID]}
+	}
+	writeJSON(w, http.StatusOK, views)
 }
 
 func (a *API) addTorrent(w http.ResponseWriter, r *http.Request) {
