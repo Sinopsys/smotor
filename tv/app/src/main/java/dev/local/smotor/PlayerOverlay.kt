@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -369,13 +370,17 @@ private fun TrackPanel(c: PlayerController) {
     }
     Box(
         Modifier.fillMaxHeight().width(420.dp)
-            .background(Brush.horizontalGradient(0f to Color.Transparent, 0.3f to Color.Black.copy(alpha = 0.86f), 1f to Color.Black.copy(alpha = 0.94f)))
-            .padding(start = 110.dp, end = EdgePadding, top = 44.dp, bottom = 30.dp)
+            .background(Brush.horizontalGradient(0f to Color.Transparent, 0.24f to Color.Black.copy(alpha = 0.93f), 1f to Color.Black.copy(alpha = 0.97f)))
+            .padding(start = 110.dp, end = EdgePadding, top = 44.dp)
     ) {
         Column {
             Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(18.dp))
-            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 30.dp),
+            ) {
                 itemsIndexed(c.panelOptions) { index, option ->
                     val focused = index == c.panelIndex
                     val background by animateColorAsState(if (focused) Color.White else Color.Transparent, label = "bg")
