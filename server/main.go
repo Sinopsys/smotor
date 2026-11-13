@@ -17,8 +17,11 @@ func main() {
 	flag.Parse()
 
 	cacheDir := filepath.Join(*dataDir, "cache")
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		log.Fatalf("create cache dir: %v", err)
+	imageDir := filepath.Join(*dataDir, "images")
+	for _, dir := range []string{cacheDir, imageDir, filepath.Join(*dataDir, "app")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			log.Fatalf("create %s: %v", dir, err)
+		}
 	}
 
 	store, err := OpenStore(filepath.Join(*dataDir, "smotor.db"))
@@ -51,23 +54,38 @@ func main() {
 	}
 	log.Printf("restored %d torrent(s), listening on %s", len(saved), *listen)
 
-	api := &API{engine: engine, store: store, selfURL: loopbackURL(*listen)}
+	cleaner := &Cleaner{
+		engine:      engine,
+		store:       store,
+		limit:       cacheLimitFromEnv(),
+		keepWatched: os.Getenv("SMOTOR_KEEP_WATCHED") == "1",
+	}
+	go cleaner.Run(make(chan struct{}))
+
+	api := &API{
+		engine:    engine,
+		store:     store,
+		cleaner:   cleaner,
+		discovery: NewDiscovery(imageDir),
+		dataDir:   *dataDir,
+		selfURL:   loopbackURL(*listen),
+	}
 	if token := os.Getenv("TMDB_TOKEN"); token != "" {
-		imageDir := filepath.Join(*dataDir, "images")
-		if err := os.MkdirAll(imageDir, 0o755); err != nil {
-			log.Fatalf("create image dir: %v", err)
-		}
 		var omdb *OMDb
 		if key := os.Getenv("OMDB_KEY"); key != "" {
 			omdb = NewOMDb(key)
 		} else {
 			log.Print("OMDB_KEY is not set: no IMDb or Rotten Tomatoes ratings")
 		}
-		api.catalog = NewCatalog(engine, store, NewTMDB(token), omdb, imageDir)
+		api.tmdb = NewTMDB(token)
+		api.catalog = NewCatalog(engine, store, api.tmdb, omdb, imageDir)
 		go api.catalog.Run(context.Background())
 	} else {
 		log.Print("TMDB_TOKEN is not set: no posters or descriptions")
 	}
+
+	go answerDiscovery(*listen)
+
 	if err := http.ListenAndServe(*listen, api.Routes()); err != nil {
 		log.Fatal(err)
 	}
@@ -90,4 +108,39 @@ func loopbackURL(listen string) string {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// The TV finds the server by shouting discoveryQuestion on the LAN; the
+// answer names the HTTP port, and the packet's source gives the address.
+const (
+	discoveryQuestion = "smotor?"
+	discoveryAnswer   = "smotor:"
+)
+
+// answerDiscovery replies to LAN broadcasts on the same port number as HTTP.
+func answerDiscovery(listen string) {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		log.Printf("discovery is off: bad listen address %q", listen)
+		return
+	}
+	conn, err := net.ListenPacket("udp4", ":"+port)
+	if err != nil {
+		log.Printf("discovery is off: %v", err)
+		return
+	}
+	defer conn.Close()
+	buffer := make([]byte, 64)
+	for {
+		n, from, err := conn.ReadFrom(buffer)
+		if err != nil {
+			log.Printf("discovery stopped: %v", err)
+			return
+		}
+		if string(buffer[:n]) == discoveryQuestion {
+			if _, err := conn.WriteTo([]byte(discoveryAnswer+port), from); err != nil {
+				log.Printf("answer discovery from %s: %v", from, err)
+			}
+		}
+	}
 }

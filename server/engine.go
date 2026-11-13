@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ var videoExt = map[string]string{
 }
 
 var ErrNotFound = errors.New("torrent not found")
+var ErrInUse = errors.New("the file is being played")
 var ErrNoMetadata = errors.New("torrent metadata is not downloaded yet")
 
 // Engine wraps the torrent client. Nothing is downloaded until a file is
@@ -42,9 +44,10 @@ type Engine struct {
 	client   *torrent.Client
 	cacheDir string
 
-	mu    sync.Mutex
-	rates map[metainfo.Hash]*rate
-	stop  chan struct{}
+	mu      sync.Mutex
+	rates   map[metainfo.Hash]*rate
+	readers map[string]int // open readers per "<torrent id>/<file index>"
+	stop    chan struct{}
 }
 
 type rate struct {
@@ -84,6 +87,7 @@ func NewEngine(cacheDir string) (*Engine, error) {
 		client:   client,
 		cacheDir: cacheDir,
 		rates:    map[metainfo.Hash]*rate{},
+		readers:  map[string]int{},
 		stop:     make(chan struct{}),
 	}
 	go e.sampleRates()
@@ -117,6 +121,13 @@ func (e *Engine) AddMetainfo(data []byte) (string, error) {
 		return "", fmt.Errorf("add torrent: %w", err)
 	}
 	return t.InfoHash().HexString(), nil
+}
+
+// HasWebSeeds reports whether a .torrent file names HTTP sources for its
+// data. Such a torrent plays even when nobody is seeding it.
+func HasWebSeeds(data []byte) bool {
+	mi, err := metainfo.Load(bytes.NewReader(data))
+	return err == nil && len(mi.UrlList) > 0
 }
 
 func (e *Engine) find(id string) (*torrent.Torrent, error) {
@@ -231,7 +242,120 @@ func (e *Engine) OpenFile(id string, index int) (torrent.Reader, string, error) 
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	return r, contentType, nil
+
+	key := fileKey(id, index)
+	e.mu.Lock()
+	e.readers[key]++
+	e.mu.Unlock()
+	release := func() {
+		e.mu.Lock()
+		if e.readers[key]--; e.readers[key] <= 0 {
+			delete(e.readers, key)
+		}
+		e.mu.Unlock()
+	}
+	return &countedReader{Reader: r, release: release}, contentType, nil
+}
+
+// countedReader tells the engine when a file stops being read, so that its
+// data is never deleted from under a player.
+type countedReader struct {
+	torrent.Reader
+	release func()
+	once    sync.Once
+}
+
+func (r *countedReader) Close() error {
+	r.once.Do(r.release)
+	return r.Reader.Close()
+}
+
+func fileKey(id string, index int) string { return id + "/" + strconv.Itoa(index) }
+
+// InUse reports whether anything is reading the file right now.
+func (e *Engine) InUse(id string, index int) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.readers[fileKey(id, index)] > 0
+}
+
+// CachedFile is one file of a torrent that has data on disk.
+type CachedFile struct {
+	TorrentID string
+	Index     int
+	Bytes     int64     // space it takes on disk
+	ModTime   time.Time // when its data last changed
+}
+
+// CachedFiles lists the files that take up space in the cache.
+func (e *Engine) CachedFiles() []CachedFile {
+	var out []CachedFile
+	for _, t := range e.client.Torrents() {
+		if t.Info() == nil {
+			continue
+		}
+		id := t.InfoHash().HexString()
+		for i, f := range t.Files() {
+			path, ok := e.pathOf(t, f)
+			if !ok {
+				continue
+			}
+			if stat, err := os.Stat(path); err == nil && stat.Size() > 0 {
+				out = append(out, CachedFile{TorrentID: id, Index: i, Bytes: diskUsage(stat), ModTime: stat.ModTime()})
+			}
+		}
+	}
+	return out
+}
+
+// DropFileData deletes what was downloaded of one file. The torrent stays in
+// the library; reading the file again downloads it again.
+func (e *Engine) DropFileData(id string, index int) error {
+	t, err := e.find(id)
+	if err != nil {
+		return err
+	}
+	if t.Info() == nil {
+		return ErrNoMetadata
+	}
+	files := t.Files()
+	if index < 0 || index >= len(files) {
+		return ErrNotFound
+	}
+	if e.InUse(id, index) {
+		return ErrInUse
+	}
+	f := files[index]
+	path, ok := e.pathOf(t, f)
+	if !ok {
+		return fmt.Errorf("file %q of torrent %s lies outside the cache", f.DisplayPath(), id)
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	// The client still believes it has these pieces; re-checking them is what
+	// makes it notice they are gone.
+	for i := f.BeginPieceIndex(); i < f.EndPieceIndex(); i++ {
+		t.Piece(i).VerifyData()
+	}
+	return nil
+}
+
+// pathOf is where the client keeps a file's data. Names come from the
+// network, so a path that leaves the cache directory is refused.
+func (e *Engine) pathOf(t *torrent.Torrent, f *torrent.File) (string, bool) {
+	info := t.Info()
+	parts := []string{e.cacheDir, info.BestName()}
+	if info.IsDir() {
+		fileInfo := f.FileInfo()
+		parts = append(parts, fileInfo.BestPath()...)
+	}
+	path := filepath.Join(parts...)
+	rel, err := filepath.Rel(e.cacheDir, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return path, true
 }
 
 func (e *Engine) sampleRates() {

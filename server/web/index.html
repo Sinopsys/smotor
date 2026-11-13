@@ -5,52 +5,85 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>smotor</title>
 <style>
-  :root { color-scheme: dark; --bg:#101114; --card:#1a1c21; --line:#2a2d35; --text:#e8e9ec; --dim:#8d919c; --accent:#f5b83d; }
+  :root { color-scheme: dark; --bg:#0b0c0f; --card:#16181d; --line:#2a2d35; --text:#e8e9ec; --dim:#8d919c; --accent:#f5b83d; --bad:#ff7b72; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, sans-serif; }
-  main { max-width:760px; margin:0 auto; padding:24px 16px 64px; }
-  h1 { font-size:22px; margin:0 0 20px; letter-spacing:.02em; }
-  form { display:flex; gap:8px; }
-  input { flex:1; min-width:0; padding:12px 14px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; }
-  button { padding:12px 18px; border-radius:10px; border:0; background:var(--accent); color:#1b1400; font:inherit; font-weight:600; cursor:pointer; }
-  button.ghost { background:transparent; color:var(--dim); border:1px solid var(--line); font-weight:400; padding:6px 12px; }
-  form button.ghost { padding:12px 14px; }
-  #message { min-height:24px; margin:8px 2px 16px; color:var(--dim); font-size:14px; }
-  #message.error { color:#ff7b72; }
-  .item { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:10px; }
-  .head { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; }
+  main { max-width:860px; margin:0 auto; padding:24px 16px 80px; }
+  h1 { font-size:22px; margin:0 0 20px; display:flex; align-items:center; gap:9px; }
+  h1::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--accent); }
+  h2 { font-size:15px; margin:40px 0 12px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  form, .row { display:flex; gap:8px; flex-wrap:wrap; }
+  input[type=text], input:not([type]) { flex:1; min-width:200px; padding:12px 14px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; }
+  button { padding:12px 18px; border-radius:10px; border:0; background:var(--accent); color:#1b1400; font:inherit; font-weight:600; cursor:pointer; white-space:nowrap; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:400; }
+  button.small { padding:6px 12px; font-size:14px; }
+  button.danger { color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  .hint { min-height:22px; margin:8px 2px; color:var(--dim); font-size:14px; }
+  .hint.error { color:var(--bad); }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; display:flex; gap:14px; }
+  .item img, .item .noimg { width:56px; height:84px; border-radius:6px; object-fit:cover; background:#22252c; flex:none; }
+  .item.wide img { width:112px; height:84px; }
+  .body { flex:1; min-width:0; }
   .name { font-weight:600; overflow-wrap:anywhere; }
-  .meta { color:var(--dim); font-size:14px; margin-top:4px; }
-  ul { margin:10px 0 0; padding:0; list-style:none; font-size:14px; color:var(--dim); }
-  li { padding:3px 0; overflow-wrap:anywhere; }
-  h2 { font-size:16px; margin:36px 0 12px; color:var(--dim); font-weight:600; }
-  .hint { min-height:24px; margin:8px 2px; color:var(--dim); font-size:14px; }
-  .empty { color:var(--dim); text-align:center; padding:40px 0; }
+  .meta { color:var(--dim); font-size:14px; margin-top:2px; overflow-wrap:anywhere; }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .panel { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+  .choice { display:flex; gap:10px; align-items:center; padding:6px; border-radius:8px; cursor:pointer; }
+  .choice:hover { background:#22252c; }
+  .choice img, .choice .noimg { width:34px; height:51px; border-radius:4px; object-fit:cover; background:#22252c; flex:none; }
+  .empty { color:var(--dim); padding:24px 0; }
+  .bar { height:8px; border-radius:4px; background:#22252c; overflow:hidden; margin:10px 0 6px; }
+  .bar > div { height:100%; background:var(--accent); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; }
+  .grid .item { margin:0; }
 </style>
 </head>
 <body>
 <main>
   <h1>smotor</h1>
+
   <form id="add">
-    <input id="magnet" name="magnet" placeholder="magnet:?xt=urn:btih:…" autocomplete="off" required>
+    <input id="magnet" placeholder="magnet:?xt=urn:btih:…" autocomplete="off" required>
     <button>Добавить</button>
     <button type="button" class="ghost" id="pick">.torrent</button>
     <input type="file" id="file" accept=".torrent,application/x-bittorrent" hidden>
   </form>
-  <div id="message"></div>
-  <div id="list"></div>
+  <div id="addMessage" class="hint"></div>
+
+  <h2>Библиотека</h2>
+  <div id="library"></div>
 
   <h2>Объявление на экранах</h2>
   <form id="announce">
     <input id="announcement" maxlength="200" placeholder="Текст появится на главном экране всех телевизоров" autocomplete="off">
     <button>Показать</button>
-    <button type="button" class="ghost" id="clear">Убрать</button>
+    <button type="button" class="ghost" id="clearAnnouncement">Убрать</button>
   </form>
   <div id="announceMessage" class="hint"></div>
+
+  <h2>Хранилище</h2>
+  <div id="storage" class="item" style="display:block"></div>
+
+  <h2>Internet Archive</h2>
+  <form id="discover">
+    <input id="discoverQuery" placeholder="Название фильма; пусто — самые популярные" autocomplete="off">
+    <button>Найти</button>
+  </form>
+  <div id="discoverMessage" class="hint">Фильмы в общественном достоянии и под свободными лицензиями.</div>
+  <div id="discovered" class="grid"></div>
+
+  <h2>Приложение для телевизора</h2>
+  <div id="app" class="hint"></div>
 </main>
 <script>
-const list = document.getElementById('list');
-const message = document.getElementById('message');
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
 
 function size(bytes) {
   const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
@@ -59,136 +92,258 @@ function size(bytes) {
   return bytes.toFixed(i < 2 ? 0 : 1) + ' ' + units[i];
 }
 
-function say(text, isError) {
-  message.textContent = text;
-  message.className = isError ? 'error' : '';
+function say(target, text, isError) {
+  target.textContent = text;
+  target.className = 'hint' + (isError ? ' error' : '');
 }
 
-function render(torrents) {
-  list.replaceChildren();
-  if (!torrents.length) {
-    const empty = document.createElement('div');
-    empty.className = 'empty';
-    empty.textContent = 'Пока пусто. Вставь магнет-ссылку выше — раздача появится здесь и на телевизоре.';
-    list.append(empty);
+async function call(method, url, body) {
+  const options = { method };
+  if (body instanceof FormData) {
+    options.body = body;
+  } else if (body !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, options);
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && data.error) || 'Сервер ответил ошибкой ' + res.status);
+  return data;
+}
+
+function image(src) {
+  return src ? el('img', { src, loading: 'lazy', alt: '' }) : el('div', { className: 'noimg' });
+}
+
+// ---- adding ----
+
+$('add').onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    await call('POST', '/api/torrents', { magnet: $('magnet').value });
+    $('magnet').value = '';
+    say($('addMessage'), 'Добавлено. Тайтл появится в библиотеке и на телевизоре.');
+  } catch (e) {
+    say($('addMessage'), e.message, true);
+  }
+  refreshLibrary();
+};
+
+$('pick').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  if (!$('file').files.length) return;
+  const form = new FormData();
+  form.append('torrent', $('file').files[0]);
+  try {
+    await call('POST', '/api/torrents', form);
+    say($('addMessage'), 'Добавлено. Тайтл появится в библиотеке и на телевизоре.');
+  } catch (e) {
+    say($('addMessage'), e.message, true);
+  }
+  $('file').value = '';
+  refreshLibrary();
+};
+
+// ---- library ----
+
+let openFix = null;      // id of the title whose match panel is open
+let lastLibrary = '';    // skip re-rendering when nothing changed, so open panels survive
+
+async function refreshLibrary() {
+  let titles, torrents;
+  try {
+    [titles, torrents] = await Promise.all([call('GET', '/api/titles'), call('GET', '/api/torrents')]);
+  } catch (e) {
+    $('library').replaceChildren(el('div', { className: 'empty', textContent: 'Сервер не отвечает' }));
+    lastLibrary = '';
     return;
   }
-  for (const t of torrents) {
-    const item = document.createElement('div');
-    item.className = 'item';
+  const swarm = Object.fromEntries(torrents.map(t => [t.id, t]));
+  const snapshot = JSON.stringify([titles, torrents.map(t => [t.id, t.completed, t.seeders, t.ready])]) + openFix;
+  if (snapshot === lastLibrary) return;
+  lastLibrary = snapshot;
 
-    const head = document.createElement('div');
-    head.className = 'head';
-    const name = document.createElement('div');
-    name.className = 'name';
-    name.textContent = t.name || t.id;
-    const remove = document.createElement('button');
-    remove.className = 'ghost';
-    remove.textContent = 'Удалить';
-    remove.onclick = async () => {
-      if (!confirm('Удалить раздачу и скачанные файлы?')) return;
-      const res = await fetch('/api/torrents/' + t.id, { method: 'DELETE' });
-      if (!res.ok) say('Не удалось удалить', true);
-      refresh();
-    };
-    head.append(name, remove);
-
-    const meta = document.createElement('div');
-    meta.className = 'meta';
-    meta.textContent = t.ready
-      ? `${size(t.completed)} из ${size(t.size)} · сидов ${t.seeders} · пиров ${t.peers} · ${size(t.downloadRate)}/с`
-      : `получаю описание раздачи… пиров ${t.peers}`;
-
-    item.append(head, meta);
-    const videos = t.files.filter(f => f.video);
-    if (videos.length) {
-      const files = document.createElement('ul');
-      for (const f of videos) {
-        const li = document.createElement('li');
-        li.textContent = `${f.path} — ${size(f.size)}`;
-        files.append(li);
-      }
-      item.append(files);
-    }
-    list.append(item);
+  if (!titles.length) {
+    $('library').replaceChildren(el('div', { className: 'empty', textContent: 'Пока пусто. Вставь магнет-ссылку или выбери .torrent-файл выше.' }));
+    return;
   }
+  $('library').replaceChildren(...titles.map(t => libraryItem(t, swarm)));
 }
 
-async function refresh() {
+function libraryItem(title, swarm) {
+  const meta = title.meta;
+  const ids = title.torrentIds;
+  const name = meta ? meta.title : title.name;
+  const mine = ids.map(id => swarm[id]).filter(Boolean);
+  const downloaded = mine.reduce((sum, t) => sum + t.completed, 0);
+  const total = mine.reduce((sum, t) => sum + t.size, 0);
+  const seeders = mine.reduce((sum, t) => sum + t.seeders, 0);
+
+  const facts = [
+    title.kind === 'series' ? 'сериал' : 'фильм',
+    meta && meta.year ? meta.year : null,
+    meta ? null : 'нет в каталоге',
+    title.ready ? `${size(downloaded)} из ${size(total)}` : 'получаю описание раздачи…',
+    `сидов ${seeders}`,
+    ids.length > 1 ? `раздач: ${ids.length}` : null,
+  ].filter(Boolean).join(' · ');
+
+  const body = el('div', { className: 'body' },
+    el('div', { className: 'name', textContent: name }),
+    el('div', { className: 'meta', textContent: facts }),
+    el('div', { className: 'meta', textContent: mine.map(t => t.name).join(', ') }),
+    el('div', { className: 'actions' },
+      el('button', { className: 'ghost small', textContent: 'Исправить совпадение', onclick: () => { openFix = openFix === title.id ? null : title.id; refreshLibrary(); } }),
+      el('button', { className: 'ghost small', textContent: 'Переименовать', onclick: () => rename(title, name) }),
+      el('button', { className: 'ghost small danger', textContent: 'Удалить', onclick: () => remove(title, name) }),
+    ),
+  );
+  if (openFix === title.id) body.append(fixPanel(title, name));
+  return el('div', { className: 'item' }, image(meta && meta.poster), body);
+}
+
+async function forEachTorrent(title, action) {
   try {
-    const res = await fetch('/api/torrents');
-    render(await res.json());
+    for (const id of title.torrentIds) await action(id);
   } catch (e) {
-    say('Сервер не отвечает', true);
+    alert(e.message);
   }
+  lastLibrary = '';
+  refreshLibrary();
 }
 
-document.getElementById('add').onsubmit = async (event) => {
-  event.preventDefault();
-  const input = document.getElementById('magnet');
-  const res = await fetch('/api/torrents', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ magnet: input.value }),
-  });
-  if (res.ok) {
-    input.value = '';
-    say('Добавлено');
-  } else {
-    const body = await res.json().catch(() => ({}));
-    say(body.error || 'Не удалось добавить', true);
-  }
-  refresh();
-};
+function rename(title, current) {
+  const next = prompt('Название на экране (пусто — вернуть название из каталога):', current);
+  if (next === null) return;
+  forEachTorrent(title, id => call('PUT', `/api/torrents/${id}/title`, { title: next }));
+}
 
-const filePicker = document.getElementById('file');
-document.getElementById('pick').onclick = () => filePicker.click();
-filePicker.onchange = async () => {
-  if (!filePicker.files.length) return;
-  const form = new FormData();
-  form.append('torrent', filePicker.files[0]);
-  const res = await fetch('/api/torrents', { method: 'POST', body: form });
-  if (res.ok) {
-    say('Добавлено');
-  } else {
-    const body = await res.json().catch(() => ({}));
-    say(body.error || 'Не удалось добавить файл', true);
-  }
-  filePicker.value = '';
-  refresh();
-};
+function remove(title, name) {
+  if (!confirm(`Удалить «${name}» вместе со скачанными файлами и историей просмотра?`)) return;
+  forEachTorrent(title, id => call('DELETE', `/api/torrents/${id}`));
+}
 
-const announcement = document.getElementById('announcement');
-const announceMessage = document.getElementById('announceMessage');
+function fixPanel(title, name) {
+  const results = el('div');
+  const input = el('input', { value: name, placeholder: 'Название для поиска в TMDB' });
+  const search = async () => {
+    results.replaceChildren(el('div', { className: 'hint', textContent: 'Ищу…' }));
+    try {
+      const found = await call('GET', '/api/tmdb/search?q=' + encodeURIComponent(input.value));
+      if (!found.length) {
+        results.replaceChildren(el('div', { className: 'hint', textContent: 'Ничего не найдено' }));
+        return;
+      }
+      results.replaceChildren(...found.map(f => el('div', {
+        className: 'choice',
+        onclick: () => { openFix = null; forEachTorrent(title, id => call('PUT', `/api/torrents/${id}/match`, { tmdbId: f.tmdbId, mediaType: f.mediaType })); },
+      }, image(f.poster), el('div', {},
+        el('div', { textContent: f.title }),
+        el('div', { className: 'meta', textContent: [f.mediaType === 'tv' ? 'сериал' : 'фильм', f.year || null].filter(Boolean).join(' · ') }),
+      ))));
+    } catch (e) {
+      results.replaceChildren(el('div', { className: 'hint error', textContent: e.message }));
+    }
+  };
+  const form = el('form', { onsubmit: (event) => { event.preventDefault(); search(); } },
+    input,
+    el('button', { className: 'small', textContent: 'Найти' }),
+    el('button', { type: 'button', className: 'ghost small', textContent: 'Определять по названию',
+      onclick: () => { openFix = null; forEachTorrent(title, id => call('PUT', `/api/torrents/${id}/match`, { tmdbId: 0 })); } }),
+  );
+  return el('div', { className: 'panel' }, form, results);
+}
+
+// ---- announcement ----
+
+function showAnnouncement(text) {
+  $('announcement').value = text;
+  say($('announceMessage'), text ? 'Показывается на телевизорах' : 'Объявления нет');
+}
 
 async function putAnnouncement(text) {
-  const res = await fetch('/api/announcement', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    announceMessage.textContent = body.error || 'Не удалось сохранить';
-    return;
+  try {
+    showAnnouncement((await call('PUT', '/api/announcement', { text })).text);
+  } catch (e) {
+    say($('announceMessage'), e.message, true);
   }
-  announcement.value = body.text;
-  announceMessage.textContent = body.text ? 'Показывается на телевизорах' : 'Объявления нет';
 }
 
-document.getElementById('announce').onsubmit = (event) => {
-  event.preventDefault();
-  putAnnouncement(announcement.value);
-};
-document.getElementById('clear').onclick = () => putAnnouncement('');
+$('announce').onsubmit = (event) => { event.preventDefault(); putAnnouncement($('announcement').value); };
+$('clearAnnouncement').onclick = () => putAnnouncement('');
+call('GET', '/api/announcement').then(body => showAnnouncement(body.text)).catch(() => {});
 
-fetch('/api/announcement').then(res => res.json()).then(body => {
-  announcement.value = body.text;
-  announceMessage.textContent = body.text ? 'Показывается на телевизорах' : 'Объявления нет';
-}).catch(() => {});
+// ---- storage and app ----
 
-refresh();
-setInterval(refresh, 2000);
+async function refreshStatus() {
+  let status;
+  try {
+    status = await call('GET', '/api/status');
+  } catch (e) {
+    return;
+  }
+  const disk = status.disk;
+  const share = disk.limitBytes ? Math.min(100, disk.cacheBytes / disk.limitBytes * 100) : 0;
+  const lines = [
+    disk.limitBytes
+      ? `Кеш раздач: ${size(disk.cacheBytes)} из ${size(disk.limitBytes)} (файлов: ${disk.files})`
+      : `Кеш раздач: ${size(disk.cacheBytes)}, без ограничения (файлов: ${disk.files})`,
+    `Свободно на диске: ${size(disk.freeBytes)} из ${size(disk.totalBytes)}`,
+    status.keepWatched
+      ? 'Досмотренное остаётся на диске, пока кеш не превысит лимит.'
+      : 'Досмотренное удаляется с диска через 10 минут; при превышении лимита удаляется то, что смотрели давнее всего.',
+  ];
+  $('storage').replaceChildren(
+    el('div', { className: 'name', textContent: lines[0] }),
+    el('div', { className: 'bar' }, el('div', { style: `width:${share}%` })),
+    el('div', { className: 'meta', textContent: lines[1] }),
+    el('div', { className: 'meta', textContent: lines[2] }),
+  );
+  $('app').textContent = status.app
+    ? `На сервере лежит сборка ${status.app.versionName} (${size(status.app.size)}). Телевизоры предложат обновиться сами.`
+    : 'Сборка приложения на сервер не выложена. Команда: make publish';
+}
+
+// ---- Internet Archive ----
+
+async function discover() {
+  say($('discoverMessage'), 'Ищу…');
+  let found;
+  try {
+    found = await call('GET', '/api/discover?q=' + encodeURIComponent($('discoverQuery').value));
+  } catch (e) {
+    say($('discoverMessage'), e.message, true);
+    return;
+  }
+  say($('discoverMessage'), found.length ? `Найдено: ${found.length}` : 'Ничего не найдено');
+  $('discovered').replaceChildren(...found.map(f => {
+    const button = el('button', { className: 'small', textContent: f.added ? 'В библиотеке' : 'Добавить', disabled: f.added });
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await call('POST', '/api/discover/' + encodeURIComponent(f.id), { title: f.title, year: f.year || 0 });
+        button.textContent = 'В библиотеке';
+        lastLibrary = '';
+        refreshLibrary();
+      } catch (e) {
+        button.disabled = false;
+        say($('discoverMessage'), e.message, true);
+      }
+    };
+    return el('div', { className: 'item wide' }, image(f.image), el('div', { className: 'body' },
+      el('div', { className: 'name', textContent: f.title }),
+      el('div', { className: 'meta', textContent: f.year || '' }),
+      el('div', { className: 'actions' }, button),
+    ));
+  }));
+}
+
+$('discover').onsubmit = (event) => { event.preventDefault(); discover(); };
+
+refreshLibrary();
+refreshStatus();
+setInterval(refreshLibrary, 3000);
+setInterval(refreshStatus, 15000);
 </script>
 </body>
 </html>

@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"time"
@@ -43,6 +42,11 @@ func (c *Catalog) Run(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
+		records, err := c.store.Records()
+		if err != nil {
+			log.Printf("read torrent records: %v", err)
+			continue
+		}
 		for _, t := range c.engine.List() {
 			// The magnet's display name can be anything; the real name arrives with the metadata.
 			if !t.Ready {
@@ -54,7 +58,7 @@ func (c *Catalog) Run(ctx context.Context) {
 				continue
 			}
 			if !known {
-				meta = c.lookup(ctx, t)
+				meta = c.lookup(ctx, t, records[t.ID])
 			}
 			if meta != nil && meta.MediaType == "tv" {
 				c.fetchSeasons(ctx, t, meta)
@@ -66,8 +70,25 @@ func (c *Catalog) Run(ctx context.Context) {
 	}
 }
 
-func (c *Catalog) lookup(ctx context.Context, t TorrentInfo) *Meta {
-	meta, err := c.tmdb.Lookup(ctx, t.Name)
+// lookup describes a torrent: by the entry the viewer pinned, else by the
+// viewer's own name for it, else by the name its source gave it, else by the
+// torrent's name.
+func (c *Catalog) lookup(ctx context.Context, t TorrentInfo, record TorrentRecord) *Meta {
+	var meta *Meta
+	var err error
+	switch {
+	case record.MatchID != 0:
+		meta, err = c.tmdb.ByID(ctx, record.MatchType, record.MatchID)
+		if errors.Is(err, errTMDBNotFound) {
+			meta, err = nil, nil
+		}
+	case record.Title != "":
+		meta, err = c.tmdb.Lookup(ctx, record.Title)
+	case record.Query != "":
+		meta, err = c.tmdb.Lookup(ctx, record.Query)
+	default:
+		meta, err = c.tmdb.Lookup(ctx, t.Name)
+	}
 	if err != nil {
 		log.Printf("tmdb lookup for %q: %v (will retry)", t.Name, err)
 		return nil
@@ -88,8 +109,8 @@ func (c *Catalog) lookup(ctx context.Context, t TorrentInfo) *Meta {
 // torrent are stored.
 func (c *Catalog) fetchSeasons(ctx context.Context, t TorrentInfo, meta *Meta) {
 	seen := map[int]bool{}
-	for position, f := range videoFiles(t) {
-		season, _ := episodeNumber(path.Base(f.Path), position)
+	for position, group := range videoGroups(t) {
+		season, _ := episodeNumber(group.name, position)
 		if seen[season] {
 			continue
 		}
@@ -124,7 +145,7 @@ func (c *Catalog) addRatings(ctx context.Context, id string, meta *Meta) {
 }
 
 var (
-	imageSize = regexp.MustCompile(`^(w300|w342|w500|w780|w1280|original)$`)
+	imageSize = regexp.MustCompile(`^(w185|w300|w342|w500|w780|w1280|original)$`)
 	imageFile = regexp.MustCompile(`^[A-Za-z0-9]+\.(jpg|png)$`)
 )
 
@@ -136,10 +157,14 @@ func (c *Catalog) ServeImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	cached := filepath.Join(c.imageDir, size+"-"+file)
+	serveCachedImage(w, r, c.client, "https://image.tmdb.org/t/p/"+size+"/"+file, filepath.Join(c.imageDir, size+"-"+file))
+}
+
+// serveCachedImage serves a remote image from disk, fetching it on first use.
+func serveCachedImage(w http.ResponseWriter, r *http.Request, client *http.Client, remote, cached string) {
 	if _, err := os.Stat(cached); err != nil {
-		if err := c.download("https://image.tmdb.org/t/p/"+size+"/"+file, cached); err != nil {
-			log.Printf("fetch image %s/%s: %v", size, file, err)
+		if err := download(client, remote, cached); err != nil {
+			log.Printf("fetch image %s: %v", remote, err)
 			http.Error(w, "image unavailable", http.StatusBadGateway)
 			return
 		}
@@ -148,8 +173,8 @@ func (c *Catalog) ServeImage(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, cached)
 }
 
-func (c *Catalog) download(url, dest string) error {
-	res, err := c.client.Get(url)
+func download(client *http.Client, url, dest string) error {
+	res, err := client.Get(url)
 	if err != nil {
 		return err
 	}
@@ -158,7 +183,7 @@ func (c *Catalog) download(url, dest string) error {
 		return &httpError{res.StatusCode}
 	}
 	// Write next to the destination and rename, so a half-downloaded file is never served.
-	tmp, err := os.CreateTemp(c.imageDir, "download-*")
+	tmp, err := os.CreateTemp(filepath.Dir(dest), "download-*")
 	if err != nil {
 		return err
 	}

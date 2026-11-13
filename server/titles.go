@@ -11,14 +11,16 @@ import (
 // A Title is what the viewer browses: one film or one series, however many
 // torrents carry it.
 type Title struct {
-	ID      string   `json:"id"`
-	Kind    string   `json:"kind"` // "movie" or "series"
-	Name    string   `json:"name"` // shown when there is no catalogue match
-	Ready   bool     `json:"ready"`
-	AddedAt int64    `json:"addedAt"` // Unix seconds of the newest torrent carrying it
-	Meta    *Meta    `json:"meta,omitempty"`
-	Sources []Source `json:"sources,omitempty"` // films: the playable versions
-	Seasons []Season `json:"seasons,omitempty"` // series
+	ID      string `json:"id"`
+	Kind    string `json:"kind"` // "movie" or "series"
+	Name    string `json:"name"` // shown when there is no catalogue match
+	Ready   bool   `json:"ready"`
+	AddedAt int64  `json:"addedAt"` // Unix seconds of the newest torrent carrying it
+	// TorrentIDs are the torrents that carry the title, for managing it.
+	TorrentIDs []string `json:"torrentIds"`
+	Meta       *Meta    `json:"meta,omitempty"`
+	Sources    []Source `json:"sources,omitempty"` // films: the playable versions
+	Seasons    []Season `json:"seasons,omitempty"` // series
 }
 
 type Season struct {
@@ -63,7 +65,7 @@ type EpisodeMeta struct {
 // titleSources are the lookups BuildTitles needs; they only read caches.
 type titleSources struct {
 	meta    map[string]*Meta
-	addedAt map[string]int64
+	records map[string]TorrentRecord
 	season  func(tmdbID, season int) []EpisodeMeta
 	quality func(torrentID string, file int) string // from a stored probe, "" if none
 }
@@ -78,8 +80,9 @@ func BuildTitles(torrents []TorrentInfo, src titleSources) []Title {
 
 	for _, t := range torrents {
 		meta := src.meta[t.ID]
-		videos := videoFiles(t)
-		series := len(videos) > 1 || (meta != nil && meta.MediaType == "tv")
+		record := src.records[t.ID]
+		groups := videoGroups(t)
+		series := len(groups) > 1 || (meta != nil && meta.MediaType == "tv")
 
 		id := "torrent-" + t.ID
 		if meta != nil && meta.TMDBID != 0 {
@@ -91,30 +94,44 @@ func BuildTitles(torrents []TorrentInfo, src titleSources) []Title {
 			byID[id] = title
 			order = append(order, id)
 		}
+		if record.Title != "" {
+			// The viewer's own name wins over both the torrent's and the catalogue's.
+			title.Name = record.Title
+			if title.Meta != nil {
+				renamed := *title.Meta
+				renamed.Title = record.Title
+				title.Meta = &renamed
+			}
+		}
 		title.Ready = title.Ready || t.Ready
-		title.AddedAt = max(title.AddedAt, src.addedAt[t.ID])
+		title.AddedAt = max(title.AddedAt, record.AddedAt)
+		title.TorrentIDs = append(title.TorrentIDs, t.ID)
 		if series {
 			title.Kind = "series"
 		}
 
-		for position, f := range videos {
-			source := Source{
-				TorrentID: t.ID, File: f.Index, Size: f.Size,
-				Quality:   qualityLabel(src.quality(t.ID, f.Index), path.Base(f.Path), t.Name),
-				Subtitles: sidecars(t, f, len(videos) == 1),
+		onlyVideo := len(groups) == 1 && len(groups[0].files) == 1
+		for position, group := range groups {
+			var sources []Source
+			for _, f := range group.files {
+				sources = append(sources, Source{
+					TorrentID: t.ID, File: f.Index, Size: f.Size,
+					Quality:   versionLabel(src.quality(t.ID, f.Index), f, t.Name, len(group.files) > 1),
+					Subtitles: sidecars(t, f, onlyVideo),
+				})
 			}
 			if !series {
-				title.Sources = append(title.Sources, source)
+				title.Sources = append(title.Sources, sources...)
 				continue
 			}
-			season, episode := episodeNumber(path.Base(f.Path), position)
+			season, episode := episodeNumber(group.name, position)
 			if episodes[id] == nil {
 				episodes[id] = map[int]map[int][]Source{}
 			}
 			if episodes[id][season] == nil {
 				episodes[id][season] = map[int][]Source{}
 			}
-			episodes[id][season][episode] = append(episodes[id][season][episode], source)
+			episodes[id][season][episode] = append(episodes[id][season][episode], sources...)
 		}
 	}
 
@@ -153,8 +170,19 @@ func displayName(t Title) string {
 	return strings.ToLower(t.Name)
 }
 
-// videoFiles returns the torrent's videos in reading order ("2" before "10").
-func videoFiles(t TorrentInfo) []FileInfo {
+// A videoGroup is one film or episode inside a torrent. It usually has a
+// single file; archives that ship the same video in several encodings
+// ("Film.mp4", "Film_512kb.mp4", "Film.avi") have one group with several.
+type videoGroup struct {
+	name  string // file name of the first version, for reading episode numbers
+	files []FileInfo
+}
+
+var encodingSuffix = regexp.MustCompile(`(?i)(_512kb|_h264|\.ia)$`)
+
+// videoGroups returns the torrent's videos in reading order ("2" before "10"),
+// with different encodings of the same video folded together.
+func videoGroups(t TorrentInfo) []videoGroup {
 	var videos []FileInfo
 	for _, f := range t.Files {
 		if f.Video {
@@ -162,7 +190,37 @@ func videoFiles(t TorrentInfo) []FileInfo {
 		}
 	}
 	sort.SliceStable(videos, func(i, j int) bool { return naturalLess(videos[i].Path, videos[j].Path) })
-	return videos
+
+	var groups []videoGroup
+	index := map[string]int{}
+	for _, f := range videos {
+		base := strings.TrimSuffix(f.Path, path.Ext(f.Path))
+		key := strings.ToLower(encodingSuffix.ReplaceAllString(base, ""))
+		if i, ok := index[key]; ok {
+			groups[i].files = append(groups[i].files, f)
+			continue
+		}
+		index[key] = len(groups)
+		groups = append(groups, videoGroup{name: path.Base(f.Path), files: []FileInfo{f}})
+	}
+	for i := range groups {
+		groups[i].files = playable(groups[i].files)
+	}
+	return groups
+}
+
+// playable drops encodings a TV cannot decode when the group has another one.
+func playable(files []FileInfo) []FileInfo {
+	var kept []FileInfo
+	for _, f := range files {
+		if ext := strings.ToLower(path.Ext(f.Path)); ext != ".ogv" {
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == 0 {
+		return files
+	}
+	return kept
 }
 
 var (
@@ -226,6 +284,26 @@ func qualityLabel(probed string, fileName, torrentName string) string {
 		return label + " · " + edition
 	}
 	return label
+}
+
+// versionLabel names one file among the versions of a video. Encodings of the
+// same video differ by container and bitrate rather than by resolution, so
+// those are added when there is more than one.
+func versionLabel(probed string, f FileInfo, torrentName string, hasSiblings bool) string {
+	fileName := path.Base(f.Path)
+	label := qualityLabel(probed, fileName, torrentName)
+	if !hasSiblings {
+		return label
+	}
+	parts := []string{}
+	if label != "" {
+		parts = append(parts, label)
+	}
+	parts = append(parts, strings.ToUpper(strings.TrimPrefix(path.Ext(fileName), ".")))
+	if strings.Contains(strings.ToLower(fileName), "_512kb") {
+		parts = append(parts, "512 кбит/с")
+	}
+	return strings.Join(parts, " · ")
 }
 
 func resolutionName(width, height int) string {
