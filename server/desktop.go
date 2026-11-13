@@ -44,11 +44,19 @@ func defaultDataDir() string {
 	return filepath.Join(programDir(), "data")
 }
 
-// loadEnvFile reads KEY=value lines from smotor.env next to the program, so
-// that a desktop copy can be handed over together with its catalogue keys.
-// Variables already set win.
+// loadEnvFile reads the catalogue keys of a desktop copy from smotor.env:
+// KEY=value lines. The file may lie next to the program, which is how a copy
+// is handed over with its keys inside, or in the data folder, where it
+// survives replacing the program with a newer one. Variables already set win.
 func loadEnvFile() {
-	file, err := os.Open(filepath.Join(programDir(), "smotor.env"))
+	loadEnv(filepath.Join(programDir(), "smotor.env"))
+	if desktop {
+		loadEnv(filepath.Join(defaultDataDir(), "smotor.env"))
+	}
+}
+
+func loadEnv(path string) {
+	file, err := os.Open(path)
 	if err != nil {
 		return
 	}

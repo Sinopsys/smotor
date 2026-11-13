@@ -62,6 +62,32 @@ make publish                # выложить новую сборку на се
 make desktop                # dist/smotor-windows.zip, smotor-mac-apple-silicon.zip, smotor-mac-intel.zip
 ```
 
+## Ключи
+
+Сам smotor работает без единого ключа: раздачи добавляются, видео играет. Ключи
+нужны только для оформления, оба бесплатные, каждый получает свои:
+
+| Ключ | Что даёт | Где взять | Обязателен |
+|---|---|---|---|
+| `TMDB_TOKEN` | обложки, описания, актёры, сезоны и серии, трейлеры | [themoviedb.org → Settings → API](https://www.themoviedb.org/settings/api), строка **API Read Access Token** (длинная, начинается с `eyJ`), не короткий API Key | нет, но без него на экране одни названия файлов |
+| `OMDB_KEY` | рейтинги IMDb и Rotten Tomatoes | [omdbapi.com/apikey.aspx](https://www.omdbapi.com/apikey.aspx), бесплатный тариф; ключ нужно активировать по ссылке из письма | нет; работает только вместе с `TMDB_TOKEN` |
+
+Куда положить:
+
+- **Docker:** в файл `.env` в корне репозитория (образец — `.env.example`).
+- **Программа для Windows и macOS:** в текстовый файл `smotor.env` из двух строк
+
+  ```
+  TMDB_TOKEN=eyJ...
+  OMDB_KEY=...
+  ```
+
+  Windows — рядом с `smotor.exe` или в `%AppData%\smotor\`;
+  macOS — в `~/Library/Application Support/smotor/`. После этого перезапустить smotor.
+
+В официальных сборках ключей нет. Приложению на телевизоре ключи не нужны: оно
+обращается только к своему серверу.
+
 Как всё устроено внутри — в [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Лицензия и правила использования бренда
