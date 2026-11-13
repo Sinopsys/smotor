@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -477,6 +478,9 @@ private fun SeriesScreen(title: Title, onPlay: (PlayRequest) -> Unit, onOpen: (S
     val season = title.seasons.getOrNull(seasonIndex) ?: title.seasons.first()
     var focusedEpisode by remember(title.id, seasonIndex) { mutableStateOf(season.episodes.getOrNull(startEpisode) ?: season.episodes.first()) }
     var picked by remember(title.id) { mutableStateOf<Episode?>(null) }
+    // Grows each time the play sheet closes, so the episode strip takes the remote back.
+    var sheetClosings by remember(title.id) { mutableIntStateOf(0) }
+    LaunchedEffect(picked) { if (picked == null) sheetClosings++ }
 
     val scroll = rememberScrollState()
     val heroHeight = LocalConfiguration.current.screenHeightDp.dp - PeekBelow
@@ -508,6 +512,7 @@ private fun SeriesScreen(title: Title, onPlay: (PlayRequest) -> Unit, onOpen: (S
                 title = title,
                 season = season,
                 startIndex = if (seasonIndex == startSeason) startEpisode else 0,
+                refocus = sheetClosings,
                 onFocus = { focusedEpisode = it },
                 onSelect = { picked = it },
             )
@@ -576,14 +581,20 @@ private fun EpisodeStrip(
     title: Title,
     season: Season,
     startIndex: Int,
+    /** Changes whenever the strip should take focus back, onto the episode it was last on. */
+    refocus: Int,
     onFocus: (Episode) -> Unit,
     onSelect: (Episode) -> Unit,
 ) {
-    val start = remember(season.number) { FocusRequester() }
-    LaunchedEffect(title.id, season.number) { runCatching { start.requestFocus() } }
+    // The strip remembers which episode it was on: that is where focus returns
+    // after the play sheet or the player, and where it lands coming from another row.
+    val cards = remember(season.number) { mutableMapOf<Int, FocusRequester>() }
+    var current by remember(season.number) { mutableIntStateOf(startIndex) }
+    val here = cards.getOrPut(current) { FocusRequester() }
+    LaunchedEffect(title.id, season.number, refocus) { runCatching { here.requestFocus() } }
     SidewaysRow {
     LazyRow(
-        modifier = Modifier.enterAtCard(start),
+        modifier = Modifier.enterAtCard(here),
         state = rememberLazyListState(initialFirstVisibleItemIndex = startIndex),
         contentPadding = PaddingValues(horizontal = Edge, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -593,8 +604,13 @@ private fun EpisodeStrip(
                 title = title,
                 episode = episode,
                 progress = Library.progress(episode),
-                modifier = (if (index == startIndex) Modifier.focusRequester(start) else Modifier)
-                    .onFocusChanged { if (it.isFocused) onFocus(episode) },
+                modifier = Modifier.focusRequester(cards.getOrPut(index) { FocusRequester() })
+                    .onFocusChanged {
+                        if (it.isFocused) {
+                            current = index
+                            onFocus(episode)
+                        }
+                    },
                 onClick = { onSelect(episode) },
             )
         }
