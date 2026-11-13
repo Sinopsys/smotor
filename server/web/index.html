@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- Copyright (c) 2026 sinopsys. Original project: smotor, https://github.com/Sinopsys/smotor
+     Licensed under the GNU AGPL v3; see LICENSE, NOTICE and TRADEMARK.md. -->
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -7,6 +9,7 @@
 <style>
   :root { color-scheme: dark; --bg:#0b0c0f; --card:#16181d; --line:#2a2d35; --text:#e8e9ec; --dim:#8d919c; --accent:#f5b83d; --bad:#ff7b72; }
   * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, sans-serif; }
   main { max-width:860px; margin:0 auto; padding:24px 16px 80px; }
   h1 { font-size:22px; margin:0 0 20px; display:flex; align-items:center; gap:9px; }
@@ -37,11 +40,38 @@
   .bar > div { height:100%; background:var(--accent); }
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; }
   .grid .item { margin:0; }
+  .status { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:4px 14px; margin-bottom:20px; }
+  .status > div { display:flex; align-items:center; gap:10px; padding:10px 0; }
+  .status > div + div { border-top:1px solid var(--line); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--dim); flex:none; }
+  .dot.on { background:#4cc38a; }
+  .dot.off { background:var(--bad); }
+  .status .meta { margin:0; }
+  .status label { display:flex; align-items:center; gap:8px; cursor:pointer; }
+  .status input[type=checkbox] { width:18px; height:18px; accent-color:var(--accent); flex:none; }
+  .status a { color:var(--accent); }
+  details > summary { cursor:pointer; color:var(--dim); font-size:15px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; margin:40px 0 0; }
+  footer { margin-top:48px; padding-top:16px; border-top:1px solid var(--line); color:var(--dim); font-size:13px; }
+  footer a { color:var(--dim); }
+  footer p { margin:6px 0; }
 </style>
 </head>
 <body>
 <main>
   <h1>smotor</h1>
+
+  <div class="status">
+    <div><span class="dot" id="tvDot"></span><span id="tvText">Приложение smotor на ТВ: проверяю…</span></div>
+    <div id="awakeRow" hidden>
+      <span>☕</span>
+      <div>
+        <label><input type="checkbox" id="awakePlaying"><span>Компьютер не уснёт, пока играет фильм</span></label>
+        <label style="margin-top:6px"><input type="checkbox" id="awakeAlways"><span class="meta">Не засыпать всё время, пока smotor запущен</span></label>
+        <div class="meta" id="awakeNow"></div>
+      </div>
+    </div>
+    <div id="updateRow" hidden><span>⬆</span><span id="updateText"></span></div>
+  </div>
 
   <form id="add">
     <input id="magnet" placeholder="magnet:?xt=urn:btih:…" autocomplete="off" required>
@@ -54,6 +84,16 @@
   <h2>Библиотека</h2>
   <div id="library"></div>
 
+  <h2>Internet Archive</h2>
+  <form id="discover">
+    <input id="discoverQuery" placeholder="Название фильма; пусто — самые популярные" autocomplete="off">
+    <button>Найти</button>
+  </form>
+  <div id="discoverMessage" class="hint">Фильмы в общественном достоянии и под свободными лицензиями.</div>
+  <div id="discovered" class="grid"></div>
+
+  <details>
+    <summary>Дополнительно</summary>
   <h2>Объявление на экранах</h2>
   <form id="announce">
     <input id="announcement" maxlength="200" placeholder="Текст появится на главном экране всех телевизоров" autocomplete="off">
@@ -65,16 +105,22 @@
   <h2>Хранилище</h2>
   <div id="storage" class="item" style="display:block"></div>
 
-  <h2>Internet Archive</h2>
-  <form id="discover">
-    <input id="discoverQuery" placeholder="Название фильма; пусто — самые популярные" autocomplete="off">
-    <button>Найти</button>
-  </form>
-  <div id="discoverMessage" class="hint">Фильмы в общественном достоянии и под свободными лицензиями.</div>
-  <div id="discovered" class="grid"></div>
-
   <h2>Приложение для телевизора</h2>
   <div id="app" class="hint"></div>
+
+    <div id="quitBlock" hidden>
+      <h2>Программа</h2>
+      <button class="ghost danger" id="quit">Выйти из smotor</button>
+      <div class="hint">Сервер остановится, телевизор перестанет видеть библиотеку. Запускается снова двойным щелчком по программе.</div>
+    </div>
+  </details>
+
+  <footer>
+    <p>Оригинальный плеер и приложение smotor разработаны sinopsys · <a href="https://github.com/Sinopsys/smotor">github.com/Sinopsys/smotor</a> · <span id="version"></span></p>
+    <p>Только для материалов в общественном достоянии или тех, на просмотр которых у вас есть лицензия. Только для некоммерческого использования.</p>
+    <p>Код открыт по лицензии GNU AGPL v3. Название и знак smotor — см. TRADEMARK.md в репозитории.</p>
+    <p>Описания и обложки: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+  </footer>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -299,10 +345,62 @@ async function refreshStatus() {
     el('div', { className: 'meta', textContent: lines[1] }),
     el('div', { className: 'meta', textContent: lines[2] }),
   );
+  showTV(status.tvs || []);
+  showAwake(status.awake);
+  $('quitBlock').hidden = !status.desktop;
+  $('version').textContent = status.version && status.version !== 'dev' ? 'сборка ' + status.version : '';
+  $('updateRow').hidden = !status.update;
+  if (status.update) {
+    $('updateText').replaceChildren('Вышла новая версия smotor (' + status.update.version + '). ',
+      el('a', { href: status.update.url, target: '_blank', rel: 'noopener', textContent: 'Скачать' }));
+  }
   $('app').textContent = status.app
     ? `На сервере лежит сборка ${status.app.versionName} (${size(status.app.size)}). Телевизоры предложат обновиться сами.`
     : 'Сборка приложения на сервер не выложена. Команда: make publish';
 }
+
+// ---- TV, sleep, quitting ----
+
+function showTV(tvs) {
+  $('tvDot').className = 'dot ' + (tvs.length ? 'on' : 'off');
+  if (!tvs.length) {
+    $('tvText').textContent = 'Приложение smotor на ТВ: не подключено';
+    return;
+  }
+  const names = tvs.map(tv => tv.address + (tv.version ? ` (сборка ${tv.version})` : '')).join(', ');
+  $('tvText').textContent = 'Приложение smotor на ТВ: подключено · ' + names;
+}
+
+function showAwake(awake) {
+  $('awakeRow').hidden = !(awake && awake.supported);
+  if (!awake) return;
+  $('awakePlaying').checked = awake.mode !== 'off';
+  $('awakeAlways').checked = awake.mode === 'always';
+  $('awakeAlways').disabled = awake.mode === 'off';
+  $('awakeNow').textContent = awake.held ? 'Сейчас компьютер удерживается от сна.' : '';
+}
+
+async function putAwake(mode) {
+  try {
+    showAwake(await call('PUT', '/api/awake', { mode }));
+  } catch (e) {
+    refreshStatus();
+  }
+}
+
+$('awakePlaying').onchange = () => putAwake($('awakePlaying').checked ? 'playing' : 'off');
+$('awakeAlways').onchange = () => putAwake($('awakeAlways').checked ? 'always' : 'playing');
+
+$('quit').onclick = async () => {
+  if (!confirm('Остановить smotor? Телевизор перестанет видеть библиотеку.')) return;
+  try {
+    await call('POST', '/api/quit');
+    document.querySelector('main').replaceChildren(el('h1', { textContent: 'smotor остановлен' }),
+      el('div', { className: 'empty', textContent: 'Чтобы запустить снова, открой программу smotor.' }));
+  } catch (e) {
+    alert(e.message);
+  }
+};
 
 // ---- Internet Archive ----
 
@@ -343,7 +441,7 @@ $('discover').onsubmit = (event) => { event.preventDefault(); discover(); };
 refreshLibrary();
 refreshStatus();
 setInterval(refreshLibrary, 3000);
-setInterval(refreshStatus, 15000);
+setInterval(refreshStatus, 5000);
 </script>
 </body>
 </html>

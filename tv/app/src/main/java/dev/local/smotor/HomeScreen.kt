@@ -1,3 +1,6 @@
+// Copyright (c) 2026 sinopsys. Original project: smotor, https://github.com/Sinopsys/smotor
+// Licensed under the GNU AGPL v3; see LICENSE, NOTICE and TRADEMARK.md.
+
 package dev.local.smotor
 
 import androidx.compose.animation.AnimatedContent
@@ -36,6 +39,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -253,6 +258,8 @@ fun HomeLoading() {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.alpha(pulse)) {
             repeat(7) { Box(Modifier.size(width = 112.dp, height = 168.dp).clip(CardShape).background(Surface)) }
         }
+        // The start screen names the original author; NOTICE requires it of every build.
+        Text(ABOUT_AUTHOR, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 18.dp))
     }
 }
 
@@ -292,9 +299,45 @@ private fun TopBar(onSearch: () -> Unit) {
             Library.toggleHideWatched()
         }
         ActionButton("Поиск", compact = true, onClick = onSearch)
+        var about by remember { mutableStateOf(false) }
+        ActionButton("О приложении", compact = true) { about = true }
+        if (about) AboutDialog(onClose = { about = false })
         Text(clock, color = Soft, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp))
     }
 }
+
+/**
+ * Who made the app and on what terms it may be used. The author line and the
+ * link are required by the NOTICE file; removing them from a build breaks it.
+ */
+@Composable
+private fun AboutDialog(onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        val close = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { close.requestFocus() } }
+        Column(Modifier.width(560.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1B1D24)).padding(28.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(Accent))
+                Text("smotor", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                Text("сборка ${BuildConfig.VERSION_NAME}", color = Dim, fontSize = 13.sp)
+            }
+            Text(ABOUT_AUTHOR, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, modifier = Modifier.padding(top = 14.dp))
+            Text(ABOUT_SOURCE, color = Accent, fontSize = 15.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(
+                "Только для материалов в общественном достоянии или тех, на просмотр которых у вас есть лицензия. Только для некоммерческого использования.",
+                color = Soft, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 14.dp),
+            )
+            Text(
+                "Код открыт по лицензии GNU AGPL v3. Название и знак smotor принадлежат автору; сборки из изменённого кода выпускаются под другим названием.",
+                color = Dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 10.dp),
+            )
+            ActionButton("Закрыть", Modifier.padding(top = 20.dp).focusRequester(close), primary = true, onClick = onClose)
+        }
+    }
+}
+
+internal const val ABOUT_SOURCE = "github.com/Sinopsys/smotor"
+internal const val ABOUT_AUTHOR = "Оригинальный плеер и приложение smotor разработаны sinopsys"
 
 /** The server's message to every screen; takes no space when there is none. */
 @Composable

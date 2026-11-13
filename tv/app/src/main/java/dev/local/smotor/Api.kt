@@ -1,3 +1,6 @@
+// Copyright (c) 2026 sinopsys. Original project: smotor, https://github.com/Sinopsys/smotor
+// Licensed under the GNU AGPL v3; see LICENSE, NOTICE and TRADEMARK.md.
+
 package dev.local.smotor
 
 import kotlinx.coroutines.Dispatchers
@@ -319,6 +322,8 @@ object Api {
         connection.requestMethod = method
         connection.connectTimeout = 4000
         connection.readTimeout = readTimeoutMs
+        // Lets the server's page show that this TV is connected.
+        connection.setRequestProperty("X-Smotor-Client", "tv/" + BuildConfig.VERSION_NAME)
         try {
             if (body != null) {
                 connection.doOutput = true

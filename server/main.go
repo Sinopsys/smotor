@@ -1,3 +1,6 @@
+// Copyright (c) 2026 sinopsys. Original project: smotor, https://github.com/Sinopsys/smotor
+// Licensed under the GNU AGPL v3; see LICENSE, NOTICE and TRADEMARK.md.
+
 // smotor-server: streams files out of torrents over plain HTTP.
 package main
 
@@ -12,9 +15,16 @@ import (
 )
 
 func main() {
+	loadEnvFile()
 	listen := flag.String("listen", envOr("SMOTOR_LISTEN", ":8090"), "HTTP listen address")
-	dataDir := flag.String("data", envOr("SMOTOR_DATA", "/data"), "directory for the database and the download cache")
+	dataDir := flag.String("data", envOr("SMOTOR_DATA", defaultDataDir()), "directory for the database and the download cache")
 	flag.Parse()
+
+	selfURL := loopbackURL(*listen)
+	if desktop && alreadyRunning(selfURL) {
+		openBrowser(selfURL)
+		return
+	}
 
 	cacheDir := filepath.Join(*dataDir, "cache")
 	imageDir := filepath.Join(*dataDir, "images")
@@ -22,6 +32,10 @@ func main() {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			log.Fatalf("create %s: %v", dir, err)
 		}
+	}
+
+	if desktop {
+		logToFile(*dataDir)
 	}
 
 	store, err := OpenStore(filepath.Join(*dataDir, "smotor.db"))
@@ -68,8 +82,12 @@ func main() {
 		cleaner:   cleaner,
 		discovery: NewDiscovery(imageDir),
 		dataDir:   *dataDir,
-		selfURL:   loopbackURL(*listen),
+		selfURL:   selfURL,
+		awake:     NewAwake(engine, store),
+		presence:  NewPresence(),
+		updates:   &Updates{},
 	}
+	go api.awake.Run()
 	if token := os.Getenv("TMDB_TOKEN"); token != "" {
 		var omdb *OMDb
 		if key := os.Getenv("OMDB_KEY"); key != "" {
@@ -86,9 +104,36 @@ func main() {
 
 	go answerDiscovery(*listen)
 
-	if err := http.ListenAndServe(*listen, api.Routes()); err != nil {
-		log.Fatal(err)
+	serve := func() {
+		if err := http.ListenAndServe(*listen, api.Routes()); err != nil {
+			log.Fatal(err)
+		}
 	}
+	if !desktop {
+		serve()
+		return
+	}
+	shutDown := func() {
+		api.awake.Release()
+		store.Close()
+	}
+	api.quit = func() {
+		shutDown()
+		os.Exit(0)
+	}
+	openBrowser(selfURL)
+	runWithTray(serve, trayActions{
+		open:  func() { openBrowser(selfURL) },
+		awake: func() bool { return api.awake.Status().Mode != awakeOff },
+		setAwake: func(on bool) {
+			mode := awakeOff
+			if on {
+				mode = awakePlaying
+			}
+			api.awake.SetMode(mode)
+		},
+		beforeQuit: shutDown,
+	})
 }
 
 func envOr(key, fallback string) string {

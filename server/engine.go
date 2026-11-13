@@ -1,3 +1,6 @@
+// Copyright (c) 2026 sinopsys. Original project: smotor, https://github.com/Sinopsys/smotor
+// Licensed under the GNU AGPL v3; see LICENSE, NOTICE and TRADEMARK.md.
+
 package main
 
 import (
@@ -277,6 +280,14 @@ func (e *Engine) InUse(id string, index int) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.readers[fileKey(id, index)] > 0
+}
+
+// Streaming reports whether any file is being read right now, that is,
+// whether something is playing.
+func (e *Engine) Streaming() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.readers) > 0
 }
 
 // CachedFile is one file of a torrent that has data on disk.

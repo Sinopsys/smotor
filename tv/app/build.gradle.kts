@@ -4,8 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Where the TV finds the server. Override with -PserverUrl=http://host:8090.
-val serverUrl = providers.gradleProperty("serverUrl").getOrElse("http://192.168.1.110:8090")
+// The first address the TV tries. It then looks for the server on its own
+// network by itself, so this only saves a few seconds. -PserverUrl=http://host:8090
+val serverUrl = providers.gradleProperty("serverUrl").getOrElse("http://smotor.local:8090")
 
 // The Makefile stamps each build, so that a TV can tell the server's build is newer.
 val buildNumber = providers.gradleProperty("buildNumber").map { it.toInt() }.getOrElse(1)
@@ -27,12 +28,17 @@ android {
     }
 
     signingConfigs {
-        // A fixed key kept in the project so that every build installs over the previous one.
-        getByName("debug") {
-            storeFile = rootProject.file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "key"
-            keyPassword = "android"
+        // Official builds are signed with one fixed key, so that each installs
+        // over the previous one. The key is not in the repository: a build made
+        // without it gets Android's throwaway debug key and is a separate app.
+        val officialKey = rootProject.file("debug.keystore")
+        if (officialKey.exists()) {
+            getByName("debug") {
+                storeFile = officialKey
+                storePassword = "android"
+                keyAlias = "key"
+                keyPassword = "android"
+            }
         }
     }
 

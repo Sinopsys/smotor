@@ -1,3 +1,6 @@
+// Copyright (c) 2026 sinopsys. Original project: smotor, https://github.com/Sinopsys/smotor
+// Licensed under the GNU AGPL v3; see LICENSE, NOTICE and TRADEMARK.md.
+
 package main
 
 import (
@@ -39,6 +42,10 @@ type API struct {
 	tmdb      *TMDB    // nil when no TMDB token is configured
 	dataDir   string
 	selfURL   string // how ffprobe reaches this server's own streams
+	awake     *Awake
+	presence  *Presence
+	updates   *Updates
+	quit      func() // stops the program; nil where the server is not the user's to stop
 
 	probing sync.Mutex // one ffprobe at a time; each one pulls pieces from the swarm
 }
@@ -74,6 +81,8 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/tmdb/search", a.searchTMDB)
 	mux.HandleFunc("PUT /api/announcement", a.setAnnouncement)
 	mux.HandleFunc("GET /api/status", a.status)
+	mux.HandleFunc("PUT /api/awake", a.setAwake)
+	mux.HandleFunc("POST /api/quit", a.quitProgram)
 
 	// Finding something new.
 	mux.HandleFunc("GET /api/discover", a.discover)
@@ -92,7 +101,7 @@ func (a *API) Routes() http.Handler {
 		panic(err)
 	}
 	mux.Handle("GET /", http.FileServerFS(web))
-	return mux
+	return a.presence.Watch(mux)
 }
 
 // ---- browsing ----
@@ -504,12 +513,57 @@ func (a *API) setAnnouncement(w http.ResponseWriter, r *http.Request) {
 
 // status is the admin page's overview: storage and the published app build.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
-	version, _ := a.readAppVersion()
+	app, _ := a.readAppVersion()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"disk":        a.cleaner.Status(a.dataDir),
 		"keepWatched": a.cleaner.keepWatched,
-		"app":         version,
+		"app":         app,
+		"tvs":         a.presence.Connected(),
+		"awake":       a.awake.Status(),
+		"desktop":     desktop,
+		"version":     version,
+		"update":      a.newerRelease(r.Context()),
 	})
+}
+
+// newerRelease is nil in a container, which is updated by rebuilding it.
+func (a *API) newerRelease(ctx context.Context) *Release {
+	if !desktop {
+		return nil
+	}
+	return a.updates.Newer(ctx)
+}
+
+func (a *API) setAwake(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "expected a JSON body")
+		return
+	}
+	if body.Mode != awakeOff && body.Mode != awakePlaying && body.Mode != awakeAlways {
+		writeError(w, http.StatusBadRequest, "mode is off, playing or always")
+		return
+	}
+	if err := a.awake.SetMode(body.Mode); err != nil {
+		log.Printf("save sleep setting: %v", err)
+	}
+	writeJSON(w, http.StatusOK, a.awake.Status())
+}
+
+// quitProgram stops a desktop copy; the page is the only way out where
+// there is no tray icon.
+func (a *API) quitProgram(w http.ResponseWriter, r *http.Request) {
+	if a.quit == nil {
+		writeError(w, http.StatusForbidden, "this server is not stopped from its page")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+	go func() {
+		time.Sleep(300 * time.Millisecond) // let the answer leave first
+		a.quit()
+	}()
 }
 
 // ---- finding something new ----

@@ -3,6 +3,7 @@ module smotor
 go 1.26.0
 
 require (
+	fyne.io/systray v1.12.2
 	github.com/anacrolix/torrent v1.62.0
 	modernc.org/sqlite v1.62.0
 )
@@ -40,6 +41,7 @@ require (
 	github.com/go-llsqlite/crawshaw v0.5.6-0.20250312230104-194977a03421 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
+	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	github.com/google/btree v1.1.2 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect

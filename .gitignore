@@ -1,0 +1,14 @@
+# secrets and per-machine settings
+.env
+local.mk
+# The key official builds are signed with. Without it a build is signed with
+# Android's throwaway debug key and cannot install over an official one.
+tv/debug.keystore
+
+# build output
+build/
+dist/
+.gradle/
+.kotlin/
+*.apk
+*.idsig

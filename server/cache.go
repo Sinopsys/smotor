@@ -1,13 +1,11 @@
 package main
 
 import (
-	"io/fs"
 	"log"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -112,33 +110,29 @@ func (c *Cleaner) Status(dataDir string) DiskStatus {
 		status.CacheBytes += f.Bytes
 		status.Files++
 	}
-	var fsStat syscall.Statfs_t
-	if err := syscall.Statfs(dataDir, &fsStat); err == nil {
-		status.FreeBytes = int64(fsStat.Bavail) * int64(fsStat.Bsize)
-		status.TotalBytes = int64(fsStat.Blocks) * int64(fsStat.Bsize)
-	}
+	status.FreeBytes, status.TotalBytes = diskSpace(dataDir)
 	return status
 }
 
-// diskUsage is the space a file really takes. Torrent files are sparse: their
-// length is the full size from the start, while only downloaded parts use blocks.
-func diskUsage(info fs.FileInfo) int64 {
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		return stat.Blocks * 512
+// defaultCacheLimit is 50 GB on a server and 20 GB on somebody's own computer,
+// where the disk is shared with everything else they do.
+func defaultCacheLimit() int64 {
+	if desktop {
+		return 20 << 30
 	}
-	return info.Size()
+	return 50 << 30
 }
 
-// cacheLimitFromEnv reads SMOTOR_CACHE_LIMIT_GB; unset means 50 GB, 0 means no limit.
+// cacheLimitFromEnv reads SMOTOR_CACHE_LIMIT_GB; unset means the default, 0 means no limit.
 func cacheLimitFromEnv() int64 {
 	value := strings.TrimSpace(os.Getenv("SMOTOR_CACHE_LIMIT_GB"))
 	if value == "" {
-		return 50 << 30
+		return defaultCacheLimit()
 	}
 	gb, err := strconv.ParseFloat(value, 64)
 	if err != nil || gb < 0 {
-		log.Printf("SMOTOR_CACHE_LIMIT_GB=%q is not a number of gigabytes; using 50", value)
-		return 50 << 30
+		log.Printf("SMOTOR_CACHE_LIMIT_GB=%q is not a number of gigabytes; using the default", value)
+		return defaultCacheLimit()
 	}
 	return int64(gb * (1 << 30))
 }

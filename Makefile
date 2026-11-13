@@ -1,17 +1,24 @@
 # Everything builds and runs in containers; the host only needs Docker and adb.
-TV       ?= 192.168.1.155:5555
-ADB      ?= /opt/android-sdk/platform-tools/adb
-APK      := tv/app/build/outputs/apk/debug/app-debug.apk
+
+# This machine's own settings (the TV's address, the server's) live in
+# local.mk, which is not in git:   TV = 192.168.1.50:5555
+-include local.mk
+TV         ?=
+SERVER_URL ?=
+ADB        ?= /opt/android-sdk/platform-tools/adb
+APK        := tv/app/build/outputs/apk/debug/app-debug.apk
 
 # Every build gets a number that only grows (minutes since 1970), so a TV can
 # tell that the build on the server is newer than its own.
 BUILD_NUMBER := $(shell expr $$(date +%s) / 60)
 BUILD_NAME   := $(shell date +%Y.%m.%d-%H%M)
 
-.PHONY: up down logs tv-image tv install tv-setup publish
+GRADLE_FLAGS := -PbuildNumber=$(BUILD_NUMBER) -PbuildName=$(BUILD_NAME) $(if $(SERVER_URL),-PserverUrl=$(SERVER_URL))
+
+.PHONY: up down logs tv-image tv install tv-setup publish desktop desktop-family need-tv
 
 up:            ## build and start the server
-	docker compose up -d --build
+	SMOTOR_VERSION=$(BUILD_NAME) docker compose up -d --build
 
 down:          ## stop the server
 	docker compose down
@@ -24,13 +31,16 @@ tv-image:      ## build the Android build environment (once)
 
 tv:            ## build the TV app
 	docker run --rm --network host -u $$(id -u):$$(id -g) -v "$(CURDIR)/tv":/src -v smotor-tv-cache:/cache \
-		smotor-tv-build gradle --no-daemon -q assembleDebug -PbuildNumber=$(BUILD_NUMBER) -PbuildName=$(BUILD_NAME)
+		smotor-tv-build gradle --no-daemon -q assembleDebug $(GRADLE_FLAGS)
 
-install: tv    ## build the TV app and install it on the TV over adb
+need-tv:
+	@test -n "$(TV)" || { echo "Set the TV's adb address: echo 'TV = 192.168.1.50:5555' >> local.mk"; exit 1; }
+
+install: need-tv tv    ## build the TV app and install it on the TV over adb
 	$(ADB) connect $(TV)
 	$(ADB) -s $(TV) install -r $(APK)
 
-tv-setup:      ## once per TV, after the first install: let the app update itself
+tv-setup: need-tv      ## once per TV, after the first install: let the app update itself
 	$(ADB) connect $(TV)
 	$(ADB) -s $(TV) shell appops set dev.local.smotor REQUEST_INSTALL_PACKAGES allow
 	# TCL's app-boot manager drops broadcasts to apps without this, including the
@@ -43,3 +53,13 @@ publish: tv    ## build the TV app and put it on the server; TVs then offer to u
 	printf '{"versionCode": %s, "versionName": "%s"}\n' $(BUILD_NUMBER) $(BUILD_NAME) > tv/app/build/version.json
 	docker compose cp $(APK) server:/data/app/smotor-tv.apk
 	docker compose cp tv/app/build/version.json server:/data/app/version.json
+
+# The server as a double-click program for Windows and macOS, in dist/*.zip.
+DESKTOP = docker run --rm --network host -v "$(CURDIR)":/src -v smotor-go-cache:/go \
+	-e CGO_ENABLED=0 -e OWNER=$$(id -u):$$(id -g) golang:1.27-alpine sh /src/packaging/desktop.sh $(BUILD_NAME)
+
+desktop:         ## Windows and macOS programs, fit to publish: no keys inside
+	$(DESKTOP)
+
+desktop-family:  ## the same with this machine's catalogue keys inside; never publish these
+	$(DESKTOP) /src/.env

@@ -1,0 +1,59 @@
+smotor
+Copyright (C) 2026 sinopsys
+Original project: https://github.com/Sinopsys/smotor
+
+This file is part of the licensing of smotor. It must be kept, unchanged, in
+every copy and every derived work, in source or in built form.
+
+
+1. ADDITIONAL TERMS (GNU AGPL v3, section 7)
+
+smotor is licensed under the GNU Affero General Public License, version 3
+(see LICENSE), supplemented by these terms, as its section 7 permits:
+
+  a) Author attribution, section 7(b). Every copy, fork or build based on
+     this code must show, in its "About" screen ("О приложении") and on its
+     start screen, legibly and without being asked for, this notice together
+     with a link to the original repository:
+
+         Оригинальный плеер и приложение smotor разработаны sinopsys
+         https://github.com/Sinopsys/smotor
+
+     An English rendering may be shown next to it:
+     "The original smotor player and application were developed by sinopsys".
+     The web page of the server must carry the same notice. These are
+     "Appropriate Legal Notices" in the sense of the license: removing,
+     hiding or altering them is a violation of it. The copyright lines at the
+     top of the source files must be kept as well.
+
+  b) Marking of changes, section 7(c). A modified version must not be
+     presented as the original. It must say, in the same places, that it is
+     a modified version, and by whom.
+
+  c) No trademark rights, section 7(e). This license grants no right to the
+     name "smotor", to its logo or to its icons. See TRADEMARK.md: a build
+     made from modified sources must be renamed before it is published.
+
+Anyone who runs a modified smotor server for other people over a network
+must offer those people the complete source of that modified version
+(GNU AGPL v3, section 13).
+
+
+2. WHAT SMOTOR IS FOR
+
+smotor is made exclusively for watching material that is in the public
+domain, or that the viewer holds a license to watch (for example, films under
+free licenses and one's own recordings). It is not made for, and must not be
+used for, obtaining or showing works without the right to do so. The person
+running it is solely responsible for what they add to it.
+
+The official builds, and the name "smotor", are provided for non-commercial
+use only: no selling, no paid access, no advertising around it.
+
+
+3. THIRD PARTIES
+
+Descriptions and artwork come from TMDB. This product uses the TMDB API but
+is not endorsed or certified by TMDB. Ratings come from OMDb. The catalogue
+of public-domain films comes from the Internet Archive. smotor is affiliated
+with none of them. Libraries used by smotor remain under their own licenses.

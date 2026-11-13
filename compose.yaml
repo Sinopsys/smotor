@@ -6,6 +6,8 @@ services:
       context: ./server
       # The default bridge's DNS times out on this machine; build on the host network.
       network: host
+      args:
+        VERSION: ${SMOTOR_VERSION:-dev}
     image: smotor-server
     network_mode: host
     env_file: .env

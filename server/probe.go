@@ -44,7 +44,7 @@ type SubtitleTrack struct {
 // Probe reads the container headers of a stream with ffprobe. For a torrent
 // that has not been touched yet this waits for the first and last pieces.
 func Probe(ctx context.Context, streamURL string) (*MediaInfo, error) {
-	cmd := exec.CommandContext(ctx, "ffprobe",
+	cmd := exec.CommandContext(ctx, ffprobePath(),
 		"-v", "error", "-print_format", "json", "-show_format", "-show_streams", streamURL)
 	out, err := cmd.Output()
 	if err != nil {
