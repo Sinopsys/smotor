@@ -134,7 +134,7 @@ fun PlayerOverlay(c: PlayerController, title: String) {
         if (!c.controlsVisible) PlayPausePop(c.playFlash, Modifier.align(Alignment.Center))
 
         AnimatedVisibility(
-            visible = c.buffering && c.error == null,
+            visible = c.buffering && c.problem == null,
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(tween(300, delayMillis = 350)),
             exit = fadeOut(tween(200)),
@@ -157,15 +157,31 @@ fun PlayerOverlay(c: PlayerController, title: String) {
             )
         }
 
-        c.error?.let { message ->
-            Column(
-                Modifier.align(Alignment.Center).clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 32.dp, vertical = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(message, color = Color.White, fontSize = 20.sp)
-                Text("Назад — выйти", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+        AnimatedVisibility(
+            visible = c.noSeeds && c.problem == null,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp),
+            enter = fadeIn(tween(SHOW_MS)),
+            exit = fadeOut(tween(HIDE_MS)),
+        ) {
+            Message("У раздачи сейчас нет сидов", "Жду, пока появится источник. Назад — выйти.")
+        }
+
+        c.problem?.let { problem ->
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                Message(
+                    problem.title,
+                    problem.detail + "\n" + if (problem.retry) "OK — попробовать ещё раз · Назад — выйти" else "Назад — выйти",
+                )
             }
+        }
+
+        AnimatedVisibility(
+            visible = c.statsVisible,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = EdgePadding, top = 84.dp),
+            enter = fadeIn(tween(SHOW_MS)),
+            exit = fadeOut(tween(HIDE_MS)),
+        ) {
+            StatsPanel(c.stats)
         }
 
         AnimatedVisibility(
@@ -175,6 +191,35 @@ fun PlayerOverlay(c: PlayerController, title: String) {
             exit = fadeOut(tween(SHOW_MS)) + slideOutHorizontally(tween(SHOW_MS)) { it / 3 },
         ) {
             TrackPanel(c)
+        }
+    }
+}
+
+/** A titled message box for things the viewer has to know about. */
+@Composable
+private fun Message(title: String, detail: String) {
+    Column(
+        Modifier.width(520.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.82f))
+            .padding(horizontal = 28.dp, vertical = 22.dp),
+    ) {
+        Text(title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+        Text(detail, color = Soft, fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+/** Figures about the stream, for the curious. */
+@Composable
+private fun StatsPanel(stats: List<Pair<String, String>>) {
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.72f))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        stats.forEach { (name, value) ->
+            Row {
+                Text(name, color = Soft, fontSize = 13.sp, modifier = Modifier.width(150.dp))
+                Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
         }
     }
 }

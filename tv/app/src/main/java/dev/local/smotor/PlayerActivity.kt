@@ -20,6 +20,9 @@ import androidx.tv.material3.darkColorScheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Full-screen player. Media3 renders video and subtitles; everything the viewer
@@ -34,13 +37,14 @@ class PlayerActivity : ComponentActivity() {
     private var controller: PlayerController? = null
     private var scope: CoroutineScope? = null
 
-    private val watch by lazy { WatchStore(this) }
+    /** Identifies the file in the watch history. */
     private val watchKey by lazy {
         "${intent.getStringExtra(EXTRA_TORRENT_ID)}/${intent.getIntExtra(EXTRA_FILE_INDEX, 0)}"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Library.start(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         playerView = PlayerView(this).apply {
             useController = false
@@ -62,7 +66,9 @@ class PlayerActivity : ComponentActivity() {
         val exo = ExoPlayer.Builder(this).build()
         val mainScope = MainScope()
         val preferredAudio = intent.getIntExtra(EXTRA_AUDIO_INDEX, -1).takeIf { it >= 0 }
-        val playerController = PlayerController(exo, mainScope, intent.getStringExtra(EXTRA_TORRENT_ID), preferredAudio)
+        val playerController = PlayerController(
+            exo, mainScope, intent.getStringExtra(EXTRA_TORRENT_ID), preferredAudio, intent.getLongExtra(EXTRA_FILE_SIZE, 0),
+        )
         player = exo
         scope = mainScope
         controller = playerController
@@ -73,13 +79,21 @@ class PlayerActivity : ComponentActivity() {
         }
 
         exo.setMediaItem(mediaItem(url))
-        val resumeAt = if (intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else watch.progress(watchKey)?.positionMs ?: 0
+        val resumeAt = if (intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else Library.progress(watchKey)?.positionMs ?: 0
         if (resumeAt > 0) {
             exo.seekTo(resumeAt)
             playerController.showNotice("Продолжаем с ${formatTime(resumeAt)}")
         }
         exo.playWhenReady = true
         exo.prepare()
+
+        // Losing power or the app mid-film should cost seconds of progress, not the evening.
+        mainScope.launch {
+            while (isActive) {
+                delay(SAVE_EVERY_MS)
+                if (exo.isPlaying) savePosition()
+            }
+        }
     }
 
     override fun onStop() {
@@ -119,7 +133,7 @@ class PlayerActivity : ComponentActivity() {
         val exo = player ?: return
         val duration = exo.duration
         if (duration == C.TIME_UNSET) return
-        watch.save(watchKey, exo.currentPosition, duration)
+        Library.reportProgress(watchKey, exo.currentPosition, duration)
     }
 
     companion object {
@@ -127,9 +141,11 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_TORRENT_ID = "torrentId"
         const val EXTRA_FILE_INDEX = "fileIndex"
+        const val EXTRA_FILE_SIZE = "fileSize"
         const val EXTRA_AUDIO_INDEX = "audioIndex"
         const val EXTRA_START_OVER = "startOver"
         const val EXTRA_SUBTITLE_URLS = "subtitleUrls"
         const val EXTRA_SUBTITLE_LABELS = "subtitleLabels"
+        private const val SAVE_EVERY_MS = 15_000L
     }
 }

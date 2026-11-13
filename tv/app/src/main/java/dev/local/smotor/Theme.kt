@@ -93,12 +93,18 @@ internal fun RatingBadges(meta: Meta?) {
     if (meta.rating > 0) Badge("%.1f".format(meta.rating), "TMDB")
 }
 
-/** The one button style: translucent at rest, white when focused. */
+/** The one button style: translucent at rest, white when focused. [compact] is for toolbars. */
 @Composable
-internal fun ActionButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
+internal fun ActionButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(46.dp),
+        modifier = modifier.height(if (compact) 34.dp else 46.dp),
         shape = ButtonDefaults.shape(Pill),
         scale = ButtonDefaults.scale(focusedScale = 1.05f),
         colors = ButtonDefaults.colors(
@@ -106,9 +112,9 @@ internal fun ActionButton(text: String, modifier: Modifier = Modifier, primary: 
             contentColor = Color.White,
             focusedContainerColor = Color.White, focusedContentColor = OnFocus,
         ),
-        contentPadding = PaddingValues(horizontal = 24.dp),
+        contentPadding = PaddingValues(horizontal = if (compact) 16.dp else 24.dp),
     ) {
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

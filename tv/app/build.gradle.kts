@@ -7,6 +7,10 @@ plugins {
 // Where the TV finds the server. Override with -PserverUrl=http://host:8090.
 val serverUrl = providers.gradleProperty("serverUrl").getOrElse("http://192.168.1.110:8090")
 
+// The Makefile stamps each build, so that a TV can tell the server's build is newer.
+val buildNumber = providers.gradleProperty("buildNumber").map { it.toInt() }.getOrElse(1)
+val buildName = providers.gradleProperty("buildName").getOrElse("dev")
+
 android {
     namespace = "dev.local.smotor"
     compileSdk = 35
@@ -17,8 +21,8 @@ android {
         applicationId = "dev.local.smotor"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = buildNumber
+        versionName = buildName
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
     }
 

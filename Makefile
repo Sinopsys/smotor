@@ -3,7 +3,12 @@ TV       ?= 192.168.1.155:5555
 ADB      ?= /opt/android-sdk/platform-tools/adb
 APK      := tv/app/build/outputs/apk/debug/app-debug.apk
 
-.PHONY: up down logs tv-image tv install
+# Every build gets a number that only grows (minutes since 1970), so a TV can
+# tell that the build on the server is newer than its own.
+BUILD_NUMBER := $(shell expr $$(date +%s) / 60)
+BUILD_NAME   := $(shell date +%Y.%m.%d-%H%M)
+
+.PHONY: up down logs tv-image tv install publish
 
 up:            ## build and start the server
 	docker compose up -d --build
@@ -19,8 +24,13 @@ tv-image:      ## build the Android build environment (once)
 
 tv:            ## build the TV app
 	docker run --rm --network host -u $$(id -u):$$(id -g) -v "$(CURDIR)/tv":/src -v smotor-tv-cache:/cache \
-		smotor-tv-build gradle --no-daemon -q assembleDebug
+		smotor-tv-build gradle --no-daemon -q assembleDebug -PbuildNumber=$(BUILD_NUMBER) -PbuildName=$(BUILD_NAME)
 
-install: tv    ## build the TV app and install it on the TV
+install: tv    ## build the TV app and install it on the TV over adb
 	$(ADB) connect $(TV)
 	$(ADB) -s $(TV) install -r $(APK)
+
+publish: tv    ## build the TV app and put it on the server; TVs then offer to update themselves
+	printf '{"versionCode": %s, "versionName": "%s"}\n' $(BUILD_NUMBER) $(BUILD_NAME) > tv/app/build/version.json
+	docker compose cp $(APK) server:/data/app/smotor-tv.apk
+	docker compose cp tv/app/build/version.json server:/data/app/version.json

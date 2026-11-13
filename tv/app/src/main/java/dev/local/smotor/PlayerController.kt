@@ -25,7 +25,7 @@ import java.util.Locale
 /** Where the remote's focus is while the controls are on screen. */
 enum class Zone { Main, Buttons }
 
-enum class ControlButton(val label: String) { Play(""), Audio("Звук"), Subtitles("Субтитры") }
+enum class ControlButton(val label: String) { Play(""), Audio("Звук"), Subtitles("Субтитры"), Stats("Статистика") }
 
 enum class PanelKind(val title: String) { Audio("Звук"), Subtitles("Субтитры") }
 
@@ -34,6 +34,9 @@ data class TrackOption(val label: String, val selected: Boolean, val select: () 
 data class SeekFlash(val forward: Boolean, val seconds: Int)
 
 data class PlayFlash(val playing: Boolean, val token: Int)
+
+/** Something that stopped playback, said in the viewer's terms. [retry] offers OK to try again. */
+data class Problem(val title: String, val detail: String, val retry: Boolean)
 
 /**
  * All player behaviour that is not drawing: what each remote key does, when the
@@ -46,6 +49,8 @@ class PlayerController(
     private val torrentId: String?,
     /** Audio track picked before playback (counted among audio tracks), if any. */
     private val preferredAudio: Int?,
+    /** Size of the file in bytes, for the average bitrate; 0 when unknown. */
+    private val fileSize: Long,
 ) : Player.Listener {
 
     var controlsVisible by mutableStateOf(false); private set
@@ -67,7 +72,14 @@ class PlayerController(
     var seekFlash by mutableStateOf<SeekFlash?>(null); private set
     var playFlash by mutableStateOf<PlayFlash?>(null); private set
     var notice by mutableStateOf<String?>(null); private set
-    var error by mutableStateOf<String?>(null); private set
+    var problem by mutableStateOf<Problem?>(null); private set
+
+    /** Set while playback waits on a torrent nobody is seeding. */
+    var noSeeds by mutableStateOf(false); private set
+
+    var statsVisible by mutableStateOf(false); private set
+    /** Name and value of every figure in the statistics panel. */
+    var stats by mutableStateOf(emptyList<Pair<String, String>>()); private set
 
     /** Target of seeks that were pressed but not yet sent to the player. */
     private var pendingSeekMs: Long? = null
@@ -78,6 +90,8 @@ class PlayerController(
     private var backConsumed = false
     private var preferredAudioApplied = false
     private var flashToken = 0
+    private var bufferingSince = 0L
+    private var swarm: Swarm? = null
 
     init {
         player.addListener(this)
@@ -91,7 +105,19 @@ class PlayerController(
         }
         scope.launch {
             while (isActive) {
-                bufferingInfo = if (buffering && torrentId != null) swarmInfo() else null
+                // The swarm only matters while waiting on it, or while its numbers are on screen.
+                if ((buffering || statsVisible) && torrentId != null) {
+                    swarm = try {
+                        Api.swarm(torrentId)
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+                val current = swarm
+                bufferingInfo = if (buffering && current != null) "${formatSize(current.downloadRate)}/с · сидов ${current.seeders}" else null
+                noSeeds = buffering && current != null && current.seeders == 0 && current.downloadRate == 0L &&
+                    System.currentTimeMillis() - bufferingSince > NO_SEEDS_AFTER_MS
+                if (statsVisible) stats = collectStats()
                 delay(1500)
             }
         }
@@ -148,6 +174,7 @@ class PlayerController(
     private fun ok() {
         val open = panel
         when {
+            problem != null -> if (problem?.retry == true) retry()
             open != null -> {
                 panelOptions.getOrNull(panelIndex)?.select?.invoke()
                 closePanel()
@@ -164,6 +191,11 @@ class PlayerController(
                 }
                 ControlButton.Audio -> openPanel(PanelKind.Audio)
                 ControlButton.Subtitles -> openPanel(PanelKind.Subtitles)
+                ControlButton.Stats -> {
+                    statsVisible = !statsVisible
+                    if (statsVisible) stats = collectStats()
+                    restartHideTimer()
+                }
                 null -> Unit
             }
         }
@@ -363,12 +395,14 @@ class PlayerController(
                 if (!group.isTrackSelected(index)) selectTrack(C.TRACK_TYPE_AUDIO, group, index)
             }
         }
+        warnAboutUnsupported(tracks)
         val audioTracks = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
         val hasText = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
         buttons = buildList {
             add(ControlButton.Play)
             if (audioTracks > 1) add(ControlButton.Audio)
             if (hasText) add(ControlButton.Subtitles)
+            add(ControlButton.Stats)
         }
         buttonIndex = buttonIndex.coerceIn(0, buttons.lastIndex)
     }
@@ -378,23 +412,129 @@ class PlayerController(
     }
 
     override fun onPlaybackStateChanged(state: Int) {
+        val wasBuffering = buffering
         buffering = state == Player.STATE_BUFFERING
-        if (!buffering) bufferingInfo = null
+        if (buffering && !wasBuffering) bufferingSince = System.currentTimeMillis()
+        if (!buffering) {
+            bufferingInfo = null
+            noSeeds = false
+        }
     }
 
     override fun onPlayerError(e: PlaybackException) {
-        error = "Не удалось воспроизвести (${e.errorCodeName})"
+        problem = when (e.errorCode) {
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            -> Problem(
+                "Телевизор не умеет этот формат",
+                listOfNotNull(formatSummary(), "Попробуй другую версию или озвучку.").joinToString("\n"),
+                retry = false,
+            )
+
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            -> Problem(
+                "Сервер перестал отвечать",
+                "Поток с ${Api.baseUrl} оборвался. Проверь сервер и сеть.",
+                retry = true,
+            )
+
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> Problem(
+                "Файла больше нет",
+                "Раздачу удалили с сервера.",
+                retry = false,
+            )
+
+            else -> Problem("Не удалось воспроизвести", "Код ошибки: ${e.errorCodeName}", retry = true)
+        }
     }
 
-    private suspend fun swarmInfo(): String? = try {
-        torrentId?.let { Api.swarm(it) }?.let { "${formatSize(it.downloadRate)}/с · сидов ${it.seeders}" }
-    } catch (e: Exception) {
-        null
+    /** Tries again from where playback stopped. */
+    private fun retry() {
+        problem = null
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    /**
+     * A file can play with a track the TV cannot decode: picture without
+     * sound, or sound over a black screen. Say which, instead of leaving the
+     * viewer to guess.
+     */
+    private fun warnAboutUnsupported(tracks: Tracks) {
+        fun unsupported(type: Int): Format? {
+            val groups = tracks.groups.filter { it.type == type }
+            if (groups.isEmpty() || groups.any { it.isSupported }) return null
+            return groups.first().getTrackFormat(0)
+        }
+        unsupported(C.TRACK_TYPE_VIDEO)?.let {
+            problem = Problem(
+                "Телевизор не умеет это видео",
+                "Формат: ${videoCodecName(it)}. Попробуй другую версию.",
+                retry = false,
+            )
+            return
+        }
+        unsupported(C.TRACK_TYPE_AUDIO)?.let {
+            showNotice("Звук в формате ${it.sampleMimeType?.let(::audioCodecName) ?: "неизвестном"} не поддерживается: попробуй другую озвучку")
+        }
+    }
+
+    private fun videoCodecName(format: Format): String = when (val subtype = format.sampleMimeType?.substringAfter('/')?.lowercase().orEmpty()) {
+        "avc" -> "H.264"
+        "hevc" -> "HEVC"
+        "x-vnd.on2.vp9" -> "VP9"
+        "x-vnd.on2.vp8" -> "VP8"
+        "av01" -> "AV1"
+        "mp4v-es" -> "MPEG-4"
+        "dolby-vision" -> "Dolby Vision"
+        "" -> "неизвестен"
+        else -> subtype.uppercase()
+    }
+
+    /** "HEVC 3840×2160, звук DTS" for the file being played, as far as it is known. */
+    private fun formatSummary(): String? {
+        val video = player.videoFormat?.let { "${videoCodecName(it)} ${it.width}×${it.height}" }
+        val audio = player.audioFormat?.sampleMimeType?.let { "звук " + audioCodecName(it) }
+        return listOfNotNull(video, audio).joinToString(", ").takeIf { it.isNotEmpty() }
+    }
+
+    // ---- statistics ----
+
+    private fun collectStats(): List<Pair<String, String>> = buildList {
+        player.videoFormat?.let { video ->
+            val frames = video.frameRate.takeIf { it > 0 }?.let { ", %.3f кадр/с".format(it).replace(".000", "") }.orEmpty()
+            add("Видео" to "${videoCodecName(video)}, ${video.width}×${video.height}$frames")
+        }
+        player.audioFormat?.let { audio ->
+            val codec = audio.sampleMimeType?.let(::audioCodecName) ?: "неизвестен"
+            val rate = audio.sampleRate.takeIf { it > 0 }?.let { ", ${it / 1000} кГц" }.orEmpty()
+            add("Звук" to "$codec, каналов: ${audio.channelCount}$rate")
+        }
+        val duration = durationMs
+        if (fileSize > 0 && duration > 0) {
+            add("Битрейт" to "%.1f Мбит/с в среднем".format(fileSize * 8.0 / (duration / 1000.0) / 1_000_000))
+        }
+        player.videoDecoderCounters?.let { counters ->
+            counters.ensureUpdated()
+            add("Пропущено кадров" to "${counters.droppedBufferCount} из ${counters.renderedOutputBufferCount + counters.droppedBufferCount}")
+        }
+        add("В буфере плеера" to "${((player.bufferedPosition - player.currentPosition) / 1000).coerceAtLeast(0)} с")
+        swarm?.let { s ->
+            add("Раздача" to "${formatSize(s.downloadRate)}/с, сидов ${s.seeders}, пиров ${s.peers}")
+            if (s.size > 0) add("Скачано на сервер" to "${s.completed * 100 / s.size}% раздачи")
+        }
     }
 
     private companion object {
         const val CONTROLS_TIMEOUT_MS = 4500L
         const val SEEK_FLASH_MS = 900L
         const val SEEK_COMMIT_MS = 350L
+        const val NO_SEEDS_AFTER_MS = 12_000L
     }
 }

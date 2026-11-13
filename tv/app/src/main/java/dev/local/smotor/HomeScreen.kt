@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,17 +52,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,107 +69,186 @@ import java.util.Locale
 /** One card on the home screen. */
 private sealed interface Tile {
     val key: String
-    val title: Title
 
-    /** A film or a series; opens its screen. */
-    data class Poster(val row: String, override val title: Title) : Tile {
-        override val key get() = "$row/${title.id}"
+    /** A film or a series; opens its page. */
+    data class Poster(val shelf: String, val title: Title) : Tile {
+        override val key get() = "$shelf/${title.id}"
     }
 
-    /** A file the viewer stopped in; resumes it. */
+    /** The file to go on with: one the viewer stopped in, or the episode after the last one finished. */
     data class Continue(
-        override val title: Title,
+        val title: Title,
         val season: Season?,
         val episode: Episode?,
         val source: Source,
         val progress: Progress,
+        /** True when this file was not started: it follows a finished episode. */
+        val next: Boolean,
     ) : Tile {
         override val key get() = "continue/${title.id}"
     }
+
+    /** An Internet Archive film that is not in the library. */
+    data class Archive(val found: Found) : Tile {
+        override val key get() = "archive/${found.id}"
+    }
 }
+
+private val Tile.backdropUrl: String?
+    get() = when (this) {
+        is Tile.Poster -> title.meta?.backdropUrl
+        is Tile.Continue -> title.meta?.backdropUrl
+        is Tile.Archive -> null
+    }
 
 private data class Shelf(val name: String, val tiles: List<Tile>)
 
 private const val NEW_FOR_SECONDS = 7 * 24 * 3600L
+private const val MAX_GENRE_SHELVES = 6
 
-private fun shelves(titles: List<Title>, watch: WatchStore): List<Shelf> = buildList {
+/**
+ * Builds the shelves. Personal ones come first; the browsing ones can leave
+ * out what was already watched.
+ */
+private fun shelves(titles: List<Title>, archive: List<Found>): List<Shelf> = buildList {
     val playable = titles.filter { it.playable }
+    val byId = playable.associateBy { it.id }
+    fun posters(shelf: String, list: List<Title>) = list.map { Tile.Poster(shelf, it) }
 
-    val resumable = playable.mapNotNull { latestUnfinished(it, watch) }.sortedByDescending { it.progress.watchedAt }
-    if (resumable.isNotEmpty()) add(Shelf("Продолжить просмотр", resumable))
+    val continuing = playable.mapNotNull(::whereToGoOn).sortedByDescending { it.progress.watchedAt }
+    if (continuing.isNotEmpty()) add(Shelf("Продолжить просмотр", continuing))
+
+    val favorites = Library.favorites.mapNotNull(byId::get)
+    if (favorites.isNotEmpty()) add(Shelf("Избранное", posters("favorites", favorites)))
+
+    val later = Library.later.mapNotNull(byId::get)
+    if (later.isNotEmpty()) add(Shelf("Посмотреть позже", posters("later", later)))
+
+    val unfinished = playable.filter { title ->
+        title.isSeries && !Library.isWatched(title) && title.seasons.any { s -> s.episodes.any { Library.progress(it)?.finished == true } }
+    }
+    if (unfinished.isNotEmpty()) add(Shelf("Не досмотрено", posters("unfinished", unfinished)))
+
+    val browsable = if (Library.hideWatched) playable.filterNot(Library::isWatched) else playable
 
     val now = System.currentTimeMillis() / 1000
-    val recent = playable.filter { now - it.addedAt < NEW_FOR_SECONDS }.sortedByDescending { it.addedAt }
+    val recent = browsable.filter { now - it.addedAt < NEW_FOR_SECONDS }.sortedByDescending { it.addedAt }
     // With a small library "recent" would just repeat the shelves below it.
-    if (recent.isNotEmpty() && recent.size < playable.size) add(Shelf("Недавно добавленные", recent.map { Tile.Poster("new", it) }))
+    if (recent.isNotEmpty() && recent.size < browsable.size) add(Shelf("Недавно добавленные", posters("new", recent)))
 
-    val series = playable.filter { it.isSeries }
-    val films = playable.filter { !it.isSeries }
-    if (series.isNotEmpty()) add(Shelf("Сериалы", series.map { Tile.Poster("series", it) }))
-    if (films.isNotEmpty()) add(Shelf("Фильмы", films.map { Tile.Poster("films", it) }))
+    val series = browsable.filter { it.isSeries }
+    val films = browsable.filter { !it.isSeries }
+    if (series.isNotEmpty()) add(Shelf("Сериалы", posters("series", series)))
+    if (films.isNotEmpty()) add(Shelf("Фильмы", posters("films", films)))
+
+    // A genre earns a shelf once it has company.
+    browsable.flatMap { title -> title.meta?.genres.orEmpty().map { it to title } }
+        .groupBy({ it.first }, { it.second })
+        .filter { it.value.size >= 2 }
+        .entries.sortedByDescending { it.value.size }
+        .take(MAX_GENRE_SHELVES)
+        .forEach { (genre, list) ->
+            add(Shelf(genre.replaceFirstChar { it.titlecase(Locale("ru")) }, posters("genre-$genre", list)))
+        }
+
+    val fresh = archive.filterNot { it.added }
+    if (fresh.isNotEmpty()) add(Shelf("Internet Archive: общественное достояние", fresh.map { Tile.Archive(it) }))
 
     val pending = titles.filter { !it.playable }
-    if (pending.isNotEmpty()) add(Shelf("Добавляются", pending.map { Tile.Poster("pending", it) }))
+    if (pending.isNotEmpty()) add(Shelf("Добавляются", posters("pending", pending)))
 }
 
-/** The file of a title the viewer most recently left unfinished, if any. */
-private fun latestUnfinished(title: Title, watch: WatchStore): Tile.Continue? {
-    val candidates = buildList {
-        title.sources.forEach { add(Triple(null as Season?, null as Episode?, it)) }
-        title.seasons.forEach { s -> s.episodes.forEach { e -> e.sources.forEach { add(Triple(s, e, it)) } } }
+/**
+ * The file of a title to go on with: the one most recently left unfinished,
+ * or, when that one was finished, the episode after it.
+ */
+private fun whereToGoOn(title: Title): Tile.Continue? {
+    data class Spot(val season: Season?, val episode: Episode?, val source: Source)
+
+    val spots = buildList {
+        title.sources.forEach { add(Spot(null, null, it)) }
+        title.seasons.forEach { s -> s.episodes.forEach { e -> e.sources.forEach { add(Spot(s, e, it)) } } }
     }
-    return candidates.mapNotNull { (season, episode, source) ->
-        watch.progress(source.key)?.takeIf { it.resumable }?.let { Tile.Continue(title, season, episode, source, it) }
-    }.maxByOrNull { it.progress.watchedAt }
+    val (last, progress) = spots.mapNotNull { spot -> Library.progress(spot.source.key)?.let { spot to it } }
+        .maxByOrNull { it.second.watchedAt } ?: return null
+    if (progress.resumable) return Tile.Continue(title, last.season, last.episode, last.source, progress, next = false)
+    if (!progress.finished || last.episode == null) return null
+
+    val episodes = title.seasons.flatMap { s -> s.episodes.map { s to it } }
+    val following = episodes.dropWhile { it.second !== last.episode }.drop(1).firstOrNull() ?: return null
+    if (Library.progress(following.second)?.finished == true) return null
+    val source = following.second.sources.firstOrNull { it.quality == last.source.quality } ?: following.second.sources.first()
+    return Tile.Continue(title, following.first, following.second, source, Progress(0, 0, progress.watchedAt, false), next = true)
 }
 
 @Composable
 fun HomeScreen(
-    titles: List<Title>?,
-    announcement: String,
-    error: String?,
-    watch: WatchStore,
-    resumeTick: Int,
+    titles: List<Title>,
     focusKey: String?,
     onFocus: (String) -> Unit,
     onOpen: (Title) -> Unit,
     onPlay: (PlayRequest) -> Unit,
+    onSearch: () -> Unit,
+    onFound: (Found) -> Unit,
 ) {
-    val rows = remember(titles, resumeTick) { titles?.let { shelves(it, watch) } }
-    val allTiles = rows.orEmpty().flatMap { it.tiles }
+    // The Archive's list changes once a day; the "already added" marks change with the library.
+    var archive by remember { mutableStateOf(emptyList<Found>()) }
+    LaunchedEffect(titles.size) {
+        try {
+            archive = Api.discover("")
+        } catch (e: Exception) {
+            // The shelf is a suggestion; without an answer it simply is not shown.
+        }
+    }
+
+    val rows = shelves(titles, archive)
+    val allTiles = rows.flatMap { it.tiles }
     val focused = allTiles.firstOrNull { it.key == focusKey } ?: allTiles.firstOrNull()
 
     Box(Modifier.fillMaxSize()) {
-        Backdrop(focused?.title?.meta?.backdropUrl)
+        Backdrop(focused?.backdropUrl)
         Column(Modifier.fillMaxSize()) {
-            TopBar(error)
-            Announcement(announcement)
-            when {
-                rows == null -> if (error == null) LoadingShelves() else Notice("")
-                rows.isEmpty() -> Notice("Пока пусто.\nОткрой ${Api.baseUrl} на телефоне или компьютере и добавь магнет-ссылку или .torrent-файл.")
-                else -> {
-                    Spacer(Modifier.weight(1f))
-                    focused?.let { Summary(it, overviewLines = if (announcement.isEmpty()) 3 else 2) }
-                    Spacer(Modifier.height(14.dp))
-                    Shelves(
-                        rows = rows,
-                        startKey = focused?.key,
-                        onFocus = { onFocus(it.key) },
-                        onSelect = { tile ->
-                            when (tile) {
-                                is Tile.Poster -> if (tile.title.playable) onOpen(tile.title)
-                                is Tile.Continue -> onPlay(PlayRequest(tile.title, tile.source, tile.season, tile.episode))
-                            }
-                        },
-                    )
-                }
+            TopBar(onSearch)
+            Announcement(Library.announcement)
+            if (rows.isEmpty()) {
+                Notice("Пока пусто.\nОткрой ${Api.baseUrl} на телефоне или компьютере и добавь магнет-ссылку или .torrent-файл.")
+            } else {
+                Spacer(Modifier.weight(1f))
+                focused?.let { Summary(it, overviewLines = if (Library.announcement.isEmpty()) 3 else 2) }
+                Spacer(Modifier.height(14.dp))
+                Shelves(
+                    rows = rows,
+                    startKey = focused?.key,
+                    onFocus = { onFocus(it.key) },
+                    onSelect = { tile ->
+                        when (tile) {
+                            is Tile.Poster -> if (tile.title.playable) onOpen(tile.title)
+                            is Tile.Continue -> onPlay(PlayRequest(tile.title, tile.source, tile.season, tile.episode))
+                            is Tile.Archive -> onFound(tile.found)
+                        }
+                    },
+                )
             }
         }
     }
 }
 
+/** The home screen while the first answer from the server is on its way. */
 @Composable
-private fun TopBar(error: String?) {
+fun HomeLoading() {
+    val pulse by rememberInfiniteTransition(label = "loading").animateFloat(
+        initialValue = 0.35f, targetValue = 0.8f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse",
+    )
+    Column(Modifier.fillMaxSize().padding(start = Edge, bottom = 62.dp), verticalArrangement = Arrangement.Bottom) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.alpha(pulse)) {
+            repeat(7) { Box(Modifier.size(width = 112.dp, height = 168.dp).clip(CardShape).background(Surface)) }
+        }
+    }
+}
+
+@Composable
+private fun TopBar(onSearch: () -> Unit) {
     val clock by produceState(initialValue = "") {
         val format = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) {
@@ -177,17 +256,34 @@ private fun TopBar(error: String?) {
             delay(15_000)
         }
     }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Row(
-        Modifier.fillMaxWidth().padding(start = Edge, end = Edge, top = 30.dp),
+        Modifier.fillMaxWidth().padding(start = Edge, end = Edge, top = 26.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.size(9.dp).clip(CircleShape).background(Accent))
-        Text("smotor", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 9.dp))
+        Text("smotor", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.weight(1f))
-        if (error != null) {
-            Text(error, color = Color(0xFFFF7B72), fontSize = 14.sp, modifier = Modifier.padding(end = 20.dp))
+        val trouble = when {
+            Library.offline -> "Нет связи с сервером"
+            else -> Updater.lastError
         }
-        Text(clock, color = Soft, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        if (trouble != null) Text(trouble, color = Color(0xFFFF7B72), fontSize = 14.sp)
+
+        val update = Library.update
+        if (update != null) {
+            ActionButton(Updater.status ?: "Обновить приложение", compact = true, primary = true) {
+                Updater.lastError = null
+                scope.launch { Updater.install(context) }
+            }
+        }
+        ActionButton(if (Library.hideWatched) "Показывать просмотренное" else "Скрывать просмотренное", compact = true) {
+            Library.toggleHideWatched()
+        }
+        ActionButton("Поиск", compact = true, onClick = onSearch)
+        Text(clock, color = Soft, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp))
     }
 }
 
@@ -202,7 +298,7 @@ private fun Announcement(text: String) {
         exit = fadeOut(tween(300)) + shrinkVertically(tween(300)),
     ) {
         Row(
-            Modifier.padding(start = Edge, end = Edge, top = 14.dp).clip(CardShape)
+            Modifier.padding(start = Edge, end = Edge, top = 12.dp).clip(CardShape)
                 .background(Color.White.copy(alpha = 0.1f)).padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -224,16 +320,28 @@ private fun Summary(tile: Tile, overviewLines: Int) {
         label = "summary",
         modifier = Modifier.padding(start = Edge),
     ) { _ ->
-        val title = tile.title
         Column(Modifier.width(480.dp)) {
+            val (heading, line, overview) = when (tile) {
+                is Tile.Poster -> Triple(tile.title.title, facts(tile.title), tile.title.meta?.overview.orEmpty())
+                is Tile.Continue -> Triple(
+                    tile.title.title, continueLine(tile),
+                    tile.episode?.overview?.takeIf { it.isNotEmpty() } ?: tile.title.meta?.overview.orEmpty(),
+                )
+                is Tile.Archive -> Triple(
+                    tile.found.title,
+                    listOfNotNull(tile.found.year.takeIf { it > 0 }?.toString(), "Internet Archive", "нет в библиотеке").joinToString("  ·  "),
+                    tile.found.description,
+                )
+            }
             Text(
-                title.title, color = Color.White, fontSize = 36.sp, lineHeight = 40.sp,
+                heading, color = Color.White, fontSize = 36.sp, lineHeight = 40.sp,
                 fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            val line = if (tile is Tile.Continue) continueLine(tile) else facts(title)
             if (line.isNotEmpty()) Text(line, color = Soft, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
-            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { RatingBadges(title.meta) }
-            val overview = (tile as? Tile.Continue)?.episode?.overview?.takeIf { it.isNotEmpty() } ?: title.meta?.overview.orEmpty()
+            val meta = (tile as? Tile.Poster)?.title?.meta ?: (tile as? Tile.Continue)?.title?.meta
+            if (meta != null) {
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { RatingBadges(meta) }
+            }
             if (overview.isNotEmpty()) {
                 Text(
                     overview, color = Soft, fontSize = 15.sp, lineHeight = 21.sp,
@@ -249,7 +357,11 @@ private fun continueLine(tile: Tile.Continue): String = buildList {
         add(episodeLabel(tile.season, tile.episode))
         if (tile.episode.name.isNotEmpty()) add(tile.episode.name)
     }
-    add("осталось ${formatRuntime(((tile.progress.durationMs - tile.progress.positionMs) / 60_000).toInt().coerceAtLeast(1))}")
+    if (tile.next) {
+        add("следующая серия")
+    } else {
+        add("осталось ${formatRuntime(((tile.progress.durationMs - tile.progress.positionMs) / 60_000).toInt().coerceAtLeast(1))}")
+    }
 }.joinToString("  ·  ")
 
 /** Height of the strip: one shelf in full plus the name of the next one. */
@@ -309,6 +421,7 @@ private fun Shelves(rows: List<Shelf>, startKey: String?, onFocus: (Tile) -> Uni
                                 when (tile) {
                                     is Tile.Poster -> PosterCard(tile.title, modifier) { onSelect(tile) }
                                     is Tile.Continue -> ContinueCard(tile, modifier) { onSelect(tile) }
+                                    is Tile.Archive -> ArchiveCard(tile.found, modifier) { onSelect(tile) }
                                 }
                             }
                         }
@@ -320,55 +433,14 @@ private fun Shelves(rows: List<Shelf>, startKey: String?, onFocus: (Tile) -> Uni
 }
 
 @Composable
-private fun PosterCard(title: Title, modifier: Modifier, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.size(width = 112.dp, height = 168.dp),
-        shape = CardDefaults.shape(CardShape),
-        scale = CardDefaults.scale(focusedScale = 1.1f),
-        border = CardDefaults.border(focusedBorder = FocusBorder),
-        glow = CardDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.28f), 14.dp)),
-        colors = CardDefaults.colors(containerColor = Surface, focusedContainerColor = Surface),
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            val poster = title.meta?.posterUrl
-            if (poster != null) {
-                AsyncImage(model = poster, contentDescription = title.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            } else {
-                // No artwork: the name itself is the poster.
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2A2D36), Surface))))
-                Text(
-                    title.title, color = Color.White, fontSize = 14.sp, lineHeight = 18.sp,
-                    fontWeight = FontWeight.Medium, maxLines = 6, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
-                )
-            }
-            if (!title.ready) {
-                Text(
-                    "ищу раздачу…", color = Color.White, fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(Pill)
-                        .background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ContinueCard(tile: Tile.Continue, modifier: Modifier, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.size(width = 224.dp, height = 126.dp),
-        shape = CardDefaults.shape(CardShape),
-        scale = CardDefaults.scale(focusedScale = 1.07f),
-        border = CardDefaults.border(focusedBorder = FocusBorder),
-        glow = CardDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.28f), 14.dp)),
-        colors = CardDefaults.colors(containerColor = Surface, focusedContainerColor = Surface),
-    ) {
+    FocusCard(224.dp, 126.dp, modifier, focusedScale = 1.07f, onClick = onClick) {
         Box(Modifier.fillMaxSize()) {
             val image = tile.episode?.stillUrl ?: tile.title.meta?.backdropUrl
             if (image != null) {
                 AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                NoArtwork()
             }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
             Column(Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
@@ -377,22 +449,11 @@ private fun ContinueCard(tile: Tile.Continue, modifier: Modifier, onClick: () ->
                     Text(episodeLabel(tile.season, tile.episode), color = Soft, fontSize = 12.sp, maxLines = 1)
                 }
             }
-            ProgressLine(tile.progress.fraction, Modifier.align(Alignment.BottomStart))
-        }
-    }
-}
-
-/** Placeholder cards while the catalogue loads. */
-@Composable
-private fun LoadingShelves() {
-    val pulse by rememberInfiniteTransition(label = "loading").animateFloat(
-        initialValue = 0.35f, targetValue = 0.8f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse",
-    )
-    Spacer(Modifier.fillMaxWidth().height(0.dp))
-    Column(Modifier.fillMaxSize().padding(start = Edge, bottom = 62.dp), verticalArrangement = Arrangement.Bottom) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.alpha(pulse)) {
-            repeat(7) { Box(Modifier.size(width = 112.dp, height = 168.dp).clip(CardShape).background(Surface)) }
+            if (tile.next) {
+                CardTag("следующая серия", Modifier.align(Alignment.TopStart))
+            } else {
+                ProgressLine(tile.progress.fraction, Modifier.align(Alignment.BottomStart))
+            }
         }
     }
 }
