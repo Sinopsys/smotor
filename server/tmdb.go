@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -27,10 +28,14 @@ type Meta struct {
 	IMDbRating     float64 `json:"imdbRating,omitempty"`     // 0-10
 	RottenTomatoes int     `json:"rottenTomatoes,omitempty"` // critics, percent
 
-	IMDbID string `json:"imdbId,omitempty"`
+	TMDBID    int    `json:"tmdbId,omitempty"`
+	MediaType string `json:"mediaType,omitempty"` // "movie" or "tv"
+	IMDbID    string `json:"imdbId,omitempty"`
 	// RatingsChecked is set once OMDb was asked, so a title it does not know is not asked about forever.
 	RatingsChecked bool `json:"ratingsChecked,omitempty"`
 }
+
+var errTMDBNotFound = errors.New("tmdb: not found")
 
 type TMDB struct {
 	token  string
@@ -89,10 +94,12 @@ func (t *TMDB) Lookup(ctx context.Context, torrentName string) (*Meta, error) {
 		return nil, nil
 	}
 	meta := &Meta{
-		Title:    best.title(),
-		Year:     best.year(),
-		Overview: best.Overview,
-		Rating:   best.VoteAverage,
+		TMDBID:    best.ID,
+		MediaType: best.MediaType,
+		Title:     best.title(),
+		Year:      best.year(),
+		Overview:  best.Overview,
+		Rating:    best.VoteAverage,
 	}
 	if best.PosterPath != "" {
 		meta.Poster = "/api/image/w342" + best.PosterPath
@@ -146,6 +153,31 @@ func (t *TMDB) addDetails(ctx context.Context, r *tmdbResult, meta *Meta) error 
 	return nil
 }
 
+// Season returns the catalogue's episode list for one season of a series.
+func (t *TMDB) Season(ctx context.Context, tvID, season int) ([]EpisodeMeta, error) {
+	var body struct {
+		Episodes []struct {
+			EpisodeNumber int    `json:"episode_number"`
+			Name          string `json:"name"`
+			Overview      string `json:"overview"`
+			StillPath     string `json:"still_path"`
+			Runtime       int    `json:"runtime"`
+		} `json:"episodes"`
+	}
+	if err := t.get(ctx, fmt.Sprintf("/3/tv/%d/season/%d?language=ru-RU", tvID, season), &body); err != nil {
+		return nil, err
+	}
+	episodes := make([]EpisodeMeta, 0, len(body.Episodes))
+	for _, e := range body.Episodes {
+		meta := EpisodeMeta{Number: e.EpisodeNumber, Name: e.Name, Overview: e.Overview, Runtime: e.Runtime}
+		if e.StillPath != "" {
+			meta.Still = "/api/image/w300" + e.StillPath
+		}
+		episodes = append(episodes, meta)
+	}
+	return episodes, nil
+}
+
 func (t *TMDB) search(ctx context.Context, query, language string) ([]tmdbResult, error) {
 	q := url.Values{"query": {query}, "language": {language}, "include_adult": {"false"}}
 	var body struct {
@@ -169,6 +201,9 @@ func (t *TMDB) get(ctx context.Context, pathAndQuery string, out any) error {
 		return err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return errTMDBNotFound
+	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("tmdb: HTTP %d", res.StatusCode)
 	}

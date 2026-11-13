@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"time"
@@ -54,6 +56,9 @@ func (c *Catalog) Run(ctx context.Context) {
 			if !known {
 				meta = c.lookup(ctx, t)
 			}
+			if meta != nil && meta.MediaType == "tv" {
+				c.fetchSeasons(ctx, t, meta)
+			}
 			if meta != nil && c.omdb != nil && meta.IMDbID != "" && !meta.RatingsChecked && time.Now().After(c.ratingsRetryAt) {
 				c.addRatings(ctx, t.ID, meta)
 			}
@@ -79,6 +84,32 @@ func (c *Catalog) lookup(ctx context.Context, t TorrentInfo) *Meta {
 	return meta
 }
 
+// fetchSeasons makes sure the episode lists of every season present in the
+// torrent are stored.
+func (c *Catalog) fetchSeasons(ctx context.Context, t TorrentInfo, meta *Meta) {
+	seen := map[int]bool{}
+	for position, f := range videoFiles(t) {
+		season, _ := episodeNumber(path.Base(f.Path), position)
+		if seen[season] {
+			continue
+		}
+		seen[season] = true
+		if _, known, err := c.store.Season(meta.TMDBID, season); err != nil || known {
+			continue
+		}
+		episodes, err := c.tmdb.Season(ctx, meta.TMDBID, season)
+		if err != nil && !errors.Is(err, errTMDBNotFound) {
+			log.Printf("tmdb season %d of %q: %v (will retry)", season, meta.Title, err)
+			continue
+		}
+		if err := c.store.SaveSeason(meta.TMDBID, season, episodes); err != nil {
+			log.Printf("save season %d of %q: %v", season, meta.Title, err)
+			continue
+		}
+		log.Printf("season %d of %q: %d episode(s) described", season, meta.Title, len(episodes))
+	}
+}
+
 func (c *Catalog) addRatings(ctx context.Context, id string, meta *Meta) {
 	imdb, rottenTomatoes, err := c.omdb.Ratings(ctx, meta.IMDbID)
 	if err != nil {
@@ -93,7 +124,7 @@ func (c *Catalog) addRatings(ctx context.Context, id string, meta *Meta) {
 }
 
 var (
-	imageSize = regexp.MustCompile(`^(w342|w500|w780|w1280|original)$`)
+	imageSize = regexp.MustCompile(`^(w300|w342|w500|w780|w1280|original)$`)
 	imageFile = regexp.MustCompile(`^[A-Za-z0-9]+\.(jpg|png)$`)
 )
 

@@ -34,8 +34,8 @@ class PlayerActivity : ComponentActivity() {
     private var controller: PlayerController? = null
     private var scope: CoroutineScope? = null
 
-    private val positions by lazy { getSharedPreferences("positions", MODE_PRIVATE) }
-    private val positionKey by lazy {
+    private val watch by lazy { WatchStore(this) }
+    private val watchKey by lazy {
         "${intent.getStringExtra(EXTRA_TORRENT_ID)}/${intent.getIntExtra(EXTRA_FILE_INDEX, 0)}"
     }
 
@@ -73,7 +73,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         exo.setMediaItem(mediaItem(url))
-        val resumeAt = if (intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else positions.getLong(positionKey, 0)
+        val resumeAt = if (intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else watch.progress(watchKey)?.positionMs ?: 0
         if (resumeAt > 0) {
             exo.seekTo(resumeAt)
             playerController.showNotice("Продолжаем с ${formatTime(resumeAt)}")
@@ -115,16 +115,11 @@ class PlayerActivity : ComponentActivity() {
         return MediaItem.Builder().setUri(url).setSubtitleConfigurations(subtitles).build()
     }
 
-    /** Remembers where to resume; forgets files that are just started or nearly finished. */
     private fun savePosition() {
         val exo = player ?: return
         val duration = exo.duration
-        val position = exo.currentPosition
-        if (duration == C.TIME_UNSET || duration <= 0) return
-        val worthResuming = position > 30_000 && position < duration * 95 / 100
-        positions.edit().apply {
-            if (worthResuming) putLong(positionKey, position) else remove(positionKey)
-        }.apply()
+        if (duration == C.TIME_UNSET) return
+        watch.save(watchKey, exo.currentPosition, duration)
     }
 
     companion object {

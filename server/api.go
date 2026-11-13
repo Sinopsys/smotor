@@ -22,6 +22,11 @@ var webFiles embed.FS
 // maxTorrentFile bounds uploads; real .torrent files are far smaller.
 const maxTorrentFile = 8 << 20
 
+const (
+	announcementKey = "announcement"
+	maxAnnouncement = 200 // characters; it has to fit one line on a TV
+)
+
 type API struct {
 	engine  *Engine
 	store   *Store
@@ -40,6 +45,9 @@ type torrentView struct {
 func (a *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/torrents", a.listTorrents)
+	mux.HandleFunc("GET /api/titles", a.listTitles)
+	mux.HandleFunc("GET /api/announcement", a.getAnnouncement)
+	mux.HandleFunc("PUT /api/announcement", a.setAnnouncement)
 	mux.HandleFunc("POST /api/torrents", a.addTorrent)
 	mux.HandleFunc("DELETE /api/torrents/{id}", a.deleteTorrent)
 	mux.HandleFunc("GET /api/torrents/{id}/files/{file}/media", a.media)
@@ -68,6 +76,68 @@ func (a *API) listTorrents(w http.ResponseWriter, r *http.Request) {
 		views[i] = torrentView{TorrentInfo: t, Meta: meta[t.ID]}
 	}
 	writeJSON(w, http.StatusOK, views)
+}
+
+// listTitles is what the TV browses: torrents grouped into films and series.
+func (a *API) listTitles(w http.ResponseWriter, r *http.Request) {
+	meta, err := a.store.AllMeta()
+	if err != nil {
+		log.Printf("load metadata: %v", err)
+	}
+	addedAt, err := a.store.AddedAt()
+	if err != nil {
+		log.Printf("load torrent dates: %v", err)
+	}
+	titles := BuildTitles(a.engine.List(), titleSources{
+		meta:    meta,
+		addedAt: addedAt,
+		season: func(tmdbID, season int) []EpisodeMeta {
+			episodes, _, err := a.store.Season(tmdbID, season)
+			if err != nil {
+				log.Printf("load season %d of %d: %v", season, tmdbID, err)
+			}
+			return episodes
+		},
+		quality: func(torrentID string, file int) string {
+			info, err := a.store.Probe(torrentID, file)
+			if err != nil || info == nil || info.Video == nil {
+				return ""
+			}
+			return resolutionName(info.Video.Width, info.Video.Height)
+		},
+	})
+	writeJSON(w, http.StatusOK, titles)
+}
+
+// The announcement is one line of text every TV shows on its home screen;
+// empty text means there is none.
+func (a *API) getAnnouncement(w http.ResponseWriter, r *http.Request) {
+	text, err := a.store.Setting(announcementKey)
+	if err != nil {
+		log.Printf("load announcement: %v", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
+}
+
+func (a *API) setAnnouncement(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "expected JSON body {\"text\": \"...\"}")
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if len([]rune(text)) > maxAnnouncement {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("the announcement is limited to %d characters", maxAnnouncement))
+		return
+	}
+	if err := a.store.SetSetting(announcementKey, text); err != nil {
+		log.Printf("save announcement: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not save the announcement")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
 }
 
 // addTorrent accepts a magnet link as JSON, or a .torrent file either as a

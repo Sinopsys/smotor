@@ -23,6 +23,8 @@
   .meta { color:var(--dim); font-size:14px; margin-top:4px; }
   ul { margin:10px 0 0; padding:0; list-style:none; font-size:14px; color:var(--dim); }
   li { padding:3px 0; overflow-wrap:anywhere; }
+  h2 { font-size:16px; margin:36px 0 12px; color:var(--dim); font-weight:600; }
+  .hint { min-height:24px; margin:8px 2px; color:var(--dim); font-size:14px; }
   .empty { color:var(--dim); text-align:center; padding:40px 0; }
 </style>
 </head>
@@ -37,6 +39,14 @@
   </form>
   <div id="message"></div>
   <div id="list"></div>
+
+  <h2>Объявление на экранах</h2>
+  <form id="announce">
+    <input id="announcement" maxlength="200" placeholder="Текст появится на главном экране всех телевизоров" autocomplete="off">
+    <button>Показать</button>
+    <button type="button" class="ghost" id="clear">Убрать</button>
+  </form>
+  <div id="announceMessage" class="hint"></div>
 </main>
 <script>
 const list = document.getElementById('list');
@@ -147,6 +157,35 @@ filePicker.onchange = async () => {
   filePicker.value = '';
   refresh();
 };
+
+const announcement = document.getElementById('announcement');
+const announceMessage = document.getElementById('announceMessage');
+
+async function putAnnouncement(text) {
+  const res = await fetch('/api/announcement', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    announceMessage.textContent = body.error || 'Не удалось сохранить';
+    return;
+  }
+  announcement.value = body.text;
+  announceMessage.textContent = body.text ? 'Показывается на телевизорах' : 'Объявления нет';
+}
+
+document.getElementById('announce').onsubmit = (event) => {
+  event.preventDefault();
+  putAnnouncement(announcement.value);
+};
+document.getElementById('clear').onclick = () => putAnnouncement('');
+
+fetch('/api/announcement').then(res => res.json()).then(body => {
+  announcement.value = body.text;
+  announceMessage.textContent = body.text ? 'Показывается на телевизорах' : 'Объявления нет';
+}).catch(() => {});
 
 refresh();
 setInterval(refresh, 2000);

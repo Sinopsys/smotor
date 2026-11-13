@@ -12,7 +12,7 @@ import (
 )
 
 // schemaVersion covers the cache tables only; bump it when Meta or MediaInfo change shape.
-const schemaVersion = 2
+const schemaVersion = 3
 
 // Store keeps what must survive a restart.
 type Store struct{ db *sql.DB }
@@ -43,7 +43,7 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	// meta and probes are caches of what TMDB and ffprobe said. When their
+	// meta, seasons and probes are caches of what TMDB and ffprobe said. When their
 	// shape changes they are dropped and rebuilt instead of migrated.
 	var version int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
@@ -51,7 +51,7 @@ func OpenStore(path string) (*Store, error) {
 		return nil, err
 	}
 	if version < schemaVersion {
-		if _, err := db.Exec(`DROP TABLE IF EXISTS meta; DROP TABLE IF EXISTS probes; PRAGMA user_version = ` + strconv.Itoa(schemaVersion)); err != nil {
+		if _, err := db.Exec(`DROP TABLE IF EXISTS meta; DROP TABLE IF EXISTS probes; DROP TABLE IF EXISTS seasons; PRAGMA user_version = ` + strconv.Itoa(schemaVersion)); err != nil {
 			db.Close()
 			return nil, err
 		}
@@ -68,6 +68,16 @@ func OpenStore(path string) (*Store, error) {
 			file_index INTEGER NOT NULL,
 			data       TEXT NOT NULL,
 			PRIMARY KEY (torrent_id, file_index)
+		);
+		CREATE TABLE IF NOT EXISTS settings (
+			key   TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS seasons (
+			tmdb_id INTEGER NOT NULL,
+			season  INTEGER NOT NULL,
+			data    TEXT NOT NULL,
+			PRIMARY KEY (tmdb_id, season)
 		)`)
 	if err != nil {
 		db.Close()
@@ -198,4 +208,67 @@ func (s *Store) Torrents() ([]SavedTorrent, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// Season returns the stored episode list of a season. known is false when it
+// was never fetched; an empty list with known = true means TMDB has no such season.
+func (s *Store) Season(tmdbID, season int) (episodes []EpisodeMeta, known bool, err error) {
+	var data string
+	err = s.db.QueryRow(`SELECT data FROM seasons WHERE tmdb_id = ? AND season = ?`, tmdbID, season).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if err := json.Unmarshal([]byte(data), &episodes); err != nil {
+		return nil, false, err
+	}
+	return episodes, true, nil
+}
+
+func (s *Store) SaveSeason(tmdbID, season int, episodes []EpisodeMeta) error {
+	if episodes == nil {
+		episodes = []EpisodeMeta{}
+	}
+	data, err := json.Marshal(episodes)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT OR REPLACE INTO seasons (tmdb_id, season, data) VALUES (?, ?, ?)`, tmdbID, season, string(data))
+	return err
+}
+
+// AddedAt returns when each torrent was added, as Unix seconds.
+func (s *Store) AddedAt() (map[string]int64, error) {
+	rows, err := s.db.Query(`SELECT id, added_at FROM torrents`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var at int64
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
+}
+
+// Setting returns a stored value, or "" when it was never set.
+func (s *Store) Setting(key string) (string, error) {
+	var value string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return value, err
+}
+
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, key, value)
+	return err
 }

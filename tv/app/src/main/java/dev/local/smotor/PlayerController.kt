@@ -387,9 +387,7 @@ class PlayerController(
     }
 
     private suspend fun swarmInfo(): String? = try {
-        Api.torrents().firstOrNull { it.id == torrentId }?.let {
-            "${formatSize(it.downloadRate)}/с · сидов ${it.seeders}"
-        }
+        torrentId?.let { Api.swarm(it) }?.let { "${formatSize(it.downloadRate)}/с · сидов ${it.seeders}" }
     } catch (e: Exception) {
         null
     }
@@ -399,12 +397,4 @@ class PlayerController(
         const val SEEK_FLASH_MS = 900L
         const val SEEK_COMMIT_MS = 350L
     }
-}
-
-fun formatTime(ms: Long): String {
-    val total = (ms / 1000).coerceAtLeast(0)
-    val h = total / 3600
-    val m = total % 3600 / 60
-    val s = total % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
