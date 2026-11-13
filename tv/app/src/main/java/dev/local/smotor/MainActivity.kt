@@ -108,6 +108,13 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_UP) wakeKey = KeyEvent.KEYCODE_UNKNOWN
             return true
         }
+        // Back goes straight to the screens' own handlers. Left to Compose, it
+        // first means "leave this focus group": inside a row of cards it moved
+        // focus to the row itself and was used up, so the page never closed.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) onBackPressedDispatcher.onBackPressed()
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
