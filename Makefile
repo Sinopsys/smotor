@@ -89,4 +89,4 @@ record: need-tv    ## screen recording of the TV, also as a GIF: make record NAM
 	$(ADB) -s $(TV) shell rm /sdcard/smotor-record.mp4
 	# ffmpeg from the server image, so that nothing is installed on this machine.
 	docker run --rm -u $$(id -u):$$(id -g) -v "$(CURDIR)/$(SHOTS)":/w -w /w --entrypoint ffmpeg smotor-server \
-		-y -loglevel error -i $(NAME).mp4 -vf "fps=12,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" $(NAME).gif
+		-y -loglevel error -i $(NAME).mp4 -vf "fps=10,scale=640:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" $(NAME).gif
