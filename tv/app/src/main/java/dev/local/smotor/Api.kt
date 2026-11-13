@@ -50,7 +50,8 @@ data class Torrent(
     val downloadRate: Long,
     val files: List<TorrentFile>,
 ) {
-    val videos: List<TorrentFile> get() = files.filter { it.video }
+    /** Video files in viewing order: torrents list them in no particular order. */
+    val videos: List<TorrentFile> by lazy { files.filter { it.video }.sortedWith(compareBy(naturalOrder) { it.path }) }
     val title: String get() = meta?.title ?: name.ifEmpty { id }
 }
 
@@ -144,4 +145,22 @@ fun formatSize(bytes: Long): String {
         unit++
     }
     return if (unit < 2) "%.0f %s".format(value, units[unit]) else "%.1f %s".format(value, units[unit])
+}
+
+/** Compares names the way people read them: "Episode 2" before "Episode 10". */
+private val naturalOrder = Comparator<String> { a, b ->
+    val chunk = Regex("\\d+|\\D+")
+    val left = chunk.findAll(a.lowercase()).map { it.value }.toList()
+    val right = chunk.findAll(b.lowercase()).map { it.value }.toList()
+    for (i in 0 until minOf(left.size, right.size)) {
+        val x = left[i]
+        val y = right[i]
+        val result = if (x[0].isDigit() && y[0].isDigit()) {
+            compareValuesBy(x, y, { it.trimStart('0').length }, { it.trimStart('0') })
+        } else {
+            x.compareTo(y)
+        }
+        if (result != 0) return@Comparator result
+    }
+    left.size - right.size
 }

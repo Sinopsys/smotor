@@ -329,9 +329,21 @@ class PlayerController(
             8 -> "7.1"
             else -> null
         }
-        val codec = format.sampleMimeType?.substringAfter('/')?.removePrefix("x-")?.uppercase()
+        val codec = format.sampleMimeType?.let(::audioCodecName)
         val name = format.label ?: languageName(format.language) ?: "Дорожка $number"
         return listOfNotNull(name, channels, codec).joinToString(" · ")
+    }
+
+    /** Media3 reports MIME types ("audio/mp4a-latm"); viewers know codecs by their short names. */
+    private fun audioCodecName(mimeType: String): String = when (val subtype = mimeType.substringAfter('/').lowercase()) {
+        "mp4a-latm" -> "AAC"
+        "ac3" -> "AC3"
+        "eac3", "eac3-joc" -> "E-AC3"
+        "vnd.dts" -> "DTS"
+        "vnd.dts.hd" -> "DTS-HD"
+        "true-hd" -> "TrueHD"
+        "mpeg" -> "MP3"
+        else -> subtype.removePrefix("x-").uppercase()
     }
 
     private fun languageName(code: String?): String? {

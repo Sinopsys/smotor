@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
         val (torrent, file) = request
         val subtitles = subtitlesFor(torrent, file)
         // A single-film torrent is known by its catalogue title; an episode by its file name.
-        val title = if (torrent.videos.size == 1) torrent.title else file.baseName
+        val title = if (torrent.videos.size == 1) torrent.title else "${torrent.title} · ${episodeName(file)}"
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra(PlayerActivity.EXTRA_URL, Api.streamUrl(torrent, file))

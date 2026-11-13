@@ -6,16 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 //go:embed web
 var webFiles embed.FS
+
+// maxTorrentFile bounds uploads; real .torrent files are far smaller.
+const maxTorrentFile = 8 << 20
 
 type API struct {
 	engine  *Engine
@@ -65,20 +70,48 @@ func (a *API) listTorrents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, views)
 }
 
+// addTorrent accepts a magnet link as JSON, or a .torrent file either as a
+// form upload (field "torrent") or as the raw request body.
 func (a *API) addTorrent(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Magnet string `json:"magnet"`
+	r.Body = http.MaxBytesReader(w, r.Body, maxTorrentFile)
+	contentType := r.Header.Get("Content-Type")
+
+	var id, magnet string
+	var metainfo []byte
+	var err error
+	switch {
+	case strings.HasPrefix(contentType, "multipart/form-data"):
+		file, _, ferr := r.FormFile("torrent")
+		if ferr != nil {
+			writeError(w, http.StatusBadRequest, "expected a .torrent file in the form field \"torrent\"")
+			return
+		}
+		defer file.Close()
+		metainfo, err = io.ReadAll(file)
+		if err == nil {
+			id, err = a.engine.AddMetainfo(metainfo)
+		}
+	case strings.HasPrefix(contentType, "application/x-bittorrent"):
+		metainfo, err = io.ReadAll(r.Body)
+		if err == nil {
+			id, err = a.engine.AddMetainfo(metainfo)
+		}
+	default:
+		var body struct {
+			Magnet string `json:"magnet"`
+		}
+		if derr := json.NewDecoder(r.Body).Decode(&body); derr != nil || body.Magnet == "" {
+			writeError(w, http.StatusBadRequest, "expected JSON body {\"magnet\": \"magnet:?...\"} or a .torrent file")
+			return
+		}
+		magnet = body.Magnet
+		id, err = a.engine.Add(magnet)
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil || body.Magnet == "" {
-		writeError(w, http.StatusBadRequest, "expected JSON body {\"magnet\": \"magnet:?...\"}")
-		return
-	}
-	id, err := a.engine.Add(body.Magnet)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := a.store.SaveTorrent(id, body.Magnet); err != nil {
+	if err := a.store.SaveTorrent(id, magnet, metainfo); err != nil {
 		log.Printf("save torrent %s: %v", id, err)
 		writeError(w, http.StatusInternalServerError, "torrent added but could not be saved; it will be lost on restart")
 		return

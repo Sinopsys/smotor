@@ -142,11 +142,33 @@ private fun FilmDetails(torrent: Torrent, file: TorrentFile, resumeTick: Int, on
 
 @Composable
 private fun SeriesDetails(torrent: Torrent, videos: List<TorrentFile>, resumeTick: Int, onPlay: (PlayRequest) -> Unit) {
+    // Episodes of one release share their track layout, so the first one speaks for all.
+    var audio by remember(torrent.id) { mutableStateOf(emptyList<AudioTrack>()) }
+    LaunchedEffect(torrent.id) {
+        audio = try {
+            Api.media(torrent.id, videos.first().index).audio
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+    var audioChoice by remember(torrent.id) { mutableStateOf<Int?>(null) }
+    var choosingAudio by remember { mutableStateOf(false) }
+    BackHandler(enabled = choosingAudio) { choosingAudio = false }
+
     val first = remember { FocusRequester() }
     LaunchedEffect(torrent.id) { runCatching { first.requestFocus() } }
-    Row(Modifier.fillMaxSize().padding(start = Edge, end = Edge, bottom = 30.dp)) {
+    Row(
+        Modifier.fillMaxSize().padding(start = Edge, end = Edge, bottom = 30.dp)
+            .focusProperties { canFocus = !choosingAudio }
+    ) {
         Column(Modifier.width(400.dp).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
-            TitleBlock(torrent, info = null, overviewLines = 6)
+            TitleBlock(torrent, info = null, overviewLines = 5)
+            if (audio.size > 1) {
+                val current = audio.firstOrNull { it.index == audioChoice } ?: audio.firstOrNull { it.default } ?: audio.first()
+                Spacer(Modifier.height(18.dp))
+                ActionButton("Озвучка: ${audioName(current)}") { choosingAudio = true }
+            }
+            Spacer(Modifier.height(14.dp))
         }
         Spacer(Modifier.width(40.dp))
         LazyColumn(
@@ -158,9 +180,9 @@ private fun SeriesDetails(torrent: Torrent, videos: List<TorrentFile>, resumeTic
                 val resumeAt = savedPosition(torrent, file, resumeTick)
                 ListItem(
                     selected = false,
-                    onClick = { onPlay(PlayRequest(torrent, file)) },
+                    onClick = { onPlay(PlayRequest(torrent, file, audioChoice)) },
                     modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
-                    headlineContent = { Text(file.baseName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    headlineContent = { Text(episodeName(file), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
                         Text(if (resumeAt > 0) "остановлено на ${formatTime(resumeAt)}  ·  ${formatSize(file.size)}" else formatSize(file.size))
                     },
@@ -168,6 +190,25 @@ private fun SeriesDetails(torrent: Torrent, videos: List<TorrentFile>, resumeTic
             }
         }
     }
+
+    AudioPanel(
+        visible = choosingAudio,
+        tracks = audio,
+        selected = audioChoice ?: audio.firstOrNull { it.default }?.index ?: 0,
+        onSelect = {
+            audioChoice = it
+            choosingAudio = false
+        },
+    )
+}
+
+private val episodeTag = Regex("""[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})""")
+
+/** "Show.S01E05.720p-GROUP" reads as "Сезон 1 · Серия 5"; other names stay as they are. */
+internal fun episodeName(file: TorrentFile): String {
+    val match = episodeTag.find(file.baseName) ?: return file.baseName
+    val (season, episode) = match.destructured
+    return "Сезон ${season.toInt()} · Серия ${episode.toInt()}"
 }
 
 @Composable

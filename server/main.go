@@ -39,7 +39,13 @@ func main() {
 		log.Fatalf("load saved torrents: %v", err)
 	}
 	for _, s := range saved {
-		if _, err := engine.Add(s.Magnet); err != nil {
+		var err error
+		if len(s.Metainfo) > 0 {
+			_, err = engine.AddMetainfo(s.Metainfo)
+		} else {
+			_, err = engine.Add(s.Magnet)
+		}
+		if err != nil {
 			log.Printf("restore %s: %v", s.ID, err)
 		}
 	}

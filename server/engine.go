@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -100,6 +101,20 @@ func (e *Engine) Add(magnet string) (string, error) {
 	t, err := e.client.AddMagnet(strings.TrimSpace(magnet))
 	if err != nil {
 		return "", fmt.Errorf("bad magnet link: %w", err)
+	}
+	return t.InfoHash().HexString(), nil
+}
+
+// AddMetainfo registers the contents of a .torrent file. Unlike a magnet link
+// it carries the file list and any web seeds, so the torrent is ready at once.
+func (e *Engine) AddMetainfo(data []byte) (string, error) {
+	mi, err := metainfo.Load(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("not a valid .torrent file: %w", err)
+	}
+	t, err := e.client.AddTorrent(mi)
+	if err != nil {
+		return "", fmt.Errorf("add torrent: %w", err)
 	}
 	return t.InfoHash().HexString(), nil
 }

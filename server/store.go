@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -16,9 +17,11 @@ const schemaVersion = 2
 // Store keeps what must survive a restart.
 type Store struct{ db *sql.DB }
 
+// SavedTorrent is how a torrent was added: by magnet link or as a .torrent file.
 type SavedTorrent struct {
-	ID     string
-	Magnet string
+	ID       string
+	Magnet   string
+	Metainfo []byte
 }
 
 func OpenStore(path string) (*Store, error) {
@@ -32,6 +35,11 @@ func OpenStore(path string) (*Store, error) {
 		added_at INTEGER NOT NULL
 	)`)
 	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Databases created before .torrent upload existed lack this column.
+	if _, err := db.Exec(`ALTER TABLE torrents ADD COLUMN metainfo BLOB`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
 		return nil, err
 	}
@@ -70,9 +78,11 @@ func OpenStore(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) SaveTorrent(id, magnet string) error {
-	_, err := s.db.Exec(`INSERT INTO torrents (id, magnet, added_at) VALUES (?, ?, ?)
-		ON CONFLICT(id) DO NOTHING`, id, magnet, time.Now().Unix())
+// SaveTorrent remembers a torrent across restarts. Exactly one of magnet and
+// metainfo is expected to be set.
+func (s *Store) SaveTorrent(id, magnet string, metainfo []byte) error {
+	_, err := s.db.Exec(`INSERT INTO torrents (id, magnet, metainfo, added_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO NOTHING`, id, magnet, metainfo, time.Now().Unix())
 	return err
 }
 
@@ -174,7 +184,7 @@ func (s *Store) SaveProbe(id string, file int, info *MediaInfo) error {
 }
 
 func (s *Store) Torrents() ([]SavedTorrent, error) {
-	rows, err := s.db.Query(`SELECT id, magnet FROM torrents ORDER BY added_at`)
+	rows, err := s.db.Query(`SELECT id, magnet, metainfo FROM torrents ORDER BY added_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +192,7 @@ func (s *Store) Torrents() ([]SavedTorrent, error) {
 	var out []SavedTorrent
 	for rows.Next() {
 		var t SavedTorrent
-		if err := rows.Scan(&t.ID, &t.Magnet); err != nil {
+		if err := rows.Scan(&t.ID, &t.Magnet, &t.Metainfo); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
