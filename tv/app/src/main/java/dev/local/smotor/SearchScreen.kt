@@ -61,6 +61,12 @@ private const val LATIN = "abcdefghijklmnopqrstuvwxyz"
 private const val DIGITS = "1234567890"
 private const val KEYS_PER_ROW = 9
 
+/**
+ * Space to the left of the first card inside a results row. A focused card
+ * grows and glows past its own bounds, and the row clips whatever leaves it.
+ */
+private val RowInset = 24.dp
+
 /** Loading state of the Internet Archive results. */
 private sealed interface ArchiveResults {
     data object Loading : ArchiveResults
@@ -134,7 +140,7 @@ fun SearchScreen(
             }
         }
 
-        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 28.dp)) {
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 28.dp - RowInset)) {
             ResultLabel(if (query.isBlank()) "Библиотека" else "В библиотеке")
             if (inLibrary.isEmpty()) {
                 ResultNote("Ничего не найдено")
@@ -142,7 +148,7 @@ fun SearchScreen(
                 val firstTitle = remember { FocusRequester() }
                 LazyRow(
                     modifier = Modifier.enterAtCard(firstTitle),
-                    contentPadding = PaddingValues(end = Edge, top = 13.dp, bottom = 13.dp),
+                    contentPadding = PaddingValues(start = RowInset, end = Edge, top = 13.dp, bottom = 13.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     itemsIndexed(inLibrary, key = { _, title -> title.id }) { index, title ->
@@ -162,7 +168,7 @@ fun SearchScreen(
                     val firstFound = remember { FocusRequester() }
                     LazyRow(
                         modifier = Modifier.enterAtCard(firstFound),
-                        contentPadding = PaddingValues(end = Edge, top = 13.dp, bottom = 13.dp),
+                        contentPadding = PaddingValues(start = RowInset, end = Edge, top = 13.dp, bottom = 13.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         itemsIndexed(results.found, key = { _, found -> found.id }) { index, found ->
@@ -195,12 +201,12 @@ private fun searchLibrary(titles: List<Title>, query: String): List<Title> {
 
 @Composable
 private fun ResultLabel(text: String) {
-    Text(text, color = Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    Text(text, color = Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = RowInset))
 }
 
 @Composable
 private fun ResultNote(text: String) {
-    Text(text, color = Dim, fontSize = 15.sp, modifier = Modifier.padding(top = 13.dp, bottom = 13.dp))
+    Text(text, color = Dim, fontSize = 15.sp, modifier = Modifier.padding(start = RowInset, top = 13.dp, bottom = 13.dp))
 }
 
 @Composable

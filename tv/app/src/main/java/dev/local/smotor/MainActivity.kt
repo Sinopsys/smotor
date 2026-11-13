@@ -73,9 +73,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** False while the player or another app is in front; the screensaver is for this screen only. */
+    private var inFront = false
+
     override fun onResume() {
         super.onResume()
+        inFront = true
+        screensaver = false
         lastInput = SystemClock.elapsedRealtime()
+    }
+
+    override fun onPause() {
+        inFront = false
+        super.onPause()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -100,7 +110,7 @@ class MainActivity : ComponentActivity() {
             while (true) {
                 delay(5000)
                 val idle = SystemClock.elapsedRealtime() - lastInput
-                if (!screensaver && idle > SCREENSAVER_AFTER_MS && Library.titles.orEmpty().any { it.meta?.backdropUrl != null }) {
+                if (inFront && !screensaver && idle > SCREENSAVER_AFTER_MS && Library.titles.orEmpty().any { it.meta?.backdropUrl != null }) {
                     screensaver = true
                 }
             }

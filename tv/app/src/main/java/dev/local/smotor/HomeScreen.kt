@@ -2,6 +2,8 @@ package dev.local.smotor
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -51,6 +54,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -214,7 +219,11 @@ fun HomeScreen(
                 Notice("Пока пусто.\nОткрой ${Api.baseUrl} на телефоне или компьютере и добавь магнет-ссылку или .torrent-файл.")
             } else {
                 Spacer(Modifier.weight(1f))
-                focused?.let { Summary(it, overviewLines = if (Library.announcement.isEmpty()) 3 else 2) }
+                Row(Modifier.fillMaxWidth().padding(end = Edge), verticalAlignment = Alignment.Bottom) {
+                    focused?.let { Summary(it, overviewLines = if (Library.announcement.isEmpty()) 3 else 2) }
+                    Spacer(Modifier.weight(1f))
+                    ShelfMap(rows.map { it.name }, current = rows.indexOfFirst { row -> row.tiles.any { it.key == focused?.key } })
+                }
                 Spacer(Modifier.height(14.dp))
                 Shelves(
                     rows = rows,
@@ -350,6 +359,48 @@ private fun Summary(tile: Tile, overviewLines: Int) {
             }
         }
     }
+}
+
+private const val SHELF_MAP_WINDOW = 7
+
+/**
+ * The names of the shelves with the current one marked, so the viewer sees
+ * where they are and what is above and below. A long list shows the part
+ * around the current shelf and says how many more lie each way.
+ */
+@Composable
+private fun ShelfMap(names: List<String>, current: Int) {
+    if (names.size < 2 || current < 0) return
+    val from = (current - SHELF_MAP_WINDOW / 2).coerceAtMost(names.size - SHELF_MAP_WINDOW).coerceAtLeast(0)
+    val to = (from + SHELF_MAP_WINDOW).coerceAtMost(names.size)
+    val shadow = Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f)
+
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        ShelfMapMore(if (from > 0) "▲  ещё $from" else "", shadow)
+        for (index in from until to) {
+            val here = index == current
+            val color by animateColorAsState(if (here) Color.White else Dim, tween(250), label = "shelf")
+            val mark by animateDpAsState(if (here) 18.dp else 6.dp, tween(250), label = "mark")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    names[index], color = color, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal,
+                    style = TextStyle(shadow = shadow),
+                    modifier = Modifier.widthIn(max = 230.dp),
+                )
+                Box(Modifier.width(26.dp), contentAlignment = Alignment.CenterEnd) {
+                    Box(Modifier.size(width = mark, height = 3.dp).clip(Pill).background(if (here) Accent else Color.White.copy(alpha = 0.3f)))
+                }
+            }
+        }
+        ShelfMapMore(if (to < names.size) "▼  ещё ${names.size - to}" else "", shadow)
+    }
+}
+
+/** The line above or below the map; keeps its height when empty so the map does not jump. */
+@Composable
+private fun ShelfMapMore(text: String, shadow: Shadow) {
+    Text(text, color = Dim, fontSize = 11.sp, style = TextStyle(shadow = shadow), modifier = Modifier.padding(end = 26.dp))
 }
 
 private fun continueLine(tile: Tile.Continue): String = buildList {
