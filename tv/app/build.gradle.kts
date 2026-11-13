@@ -42,6 +42,17 @@ android {
         }
     }
 
+    buildTypes {
+        // What is installed and released: not debuggable, signed with the same key.
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+        }
+    }
+    lint {
+        checkReleaseBuilds = false
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

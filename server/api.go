@@ -101,7 +101,7 @@ func (a *API) Routes() http.Handler {
 		panic(err)
 	}
 	mux.Handle("GET /", http.FileServerFS(web))
-	return a.presence.Watch(mux)
+	return NewGuard().Wrap(a.presence.Watch(mux))
 }
 
 // ---- browsing ----

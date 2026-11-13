@@ -6,7 +6,7 @@
 TV         ?=
 SERVER_URL ?=
 ADB        ?= /opt/android-sdk/platform-tools/adb
-APK        := tv/app/build/outputs/apk/debug/app-debug.apk
+APK        := tv/app/build/outputs/apk/release/app-release.apk
 
 # Every build gets a number that only grows (minutes since 1970), so a TV can
 # tell that the build on the server is newer than its own.
@@ -31,7 +31,7 @@ tv-image:      ## build the Android build environment (once)
 
 tv:            ## build the TV app
 	docker run --rm --network host -u $$(id -u):$$(id -g) -v "$(CURDIR)/tv":/src -v smotor-tv-cache:/cache \
-		smotor-tv-build gradle --no-daemon -q assembleDebug $(GRADLE_FLAGS)
+		smotor-tv-build gradle --no-daemon -q assembleRelease $(GRADLE_FLAGS)
 
 need-tv:
 	@test -n "$(TV)" || { echo "Set the TV's adb address: echo 'TV = 192.168.1.50:5555' >> local.mk"; exit 1; }
@@ -71,3 +71,22 @@ desktop: desktop-tv         ## Windows and macOS programs with the TV app inside
 
 desktop-family: desktop-tv  ## the same with this machine's catalogue keys inside; never publish these
 	$(DESKTOP) /src/.env
+
+# Pictures for the README, taken from the TV.
+NAME    ?= shot
+SECONDS ?= 20
+SHOTS   := docs/screenshots
+
+.PHONY: shot record
+shot: need-tv      ## screenshot of the TV: make shot NAME=home
+	$(ADB) connect $(TV)
+	$(ADB) -s $(TV) exec-out screencap -p > $(SHOTS)/$(NAME).png
+
+record: need-tv    ## screen recording of the TV, also as a GIF: make record NAME=demo SECONDS=20
+	$(ADB) connect $(TV)
+	$(ADB) -s $(TV) shell screenrecord --time-limit $(SECONDS) --size 1280x720 /sdcard/smotor-record.mp4
+	$(ADB) -s $(TV) pull /sdcard/smotor-record.mp4 $(SHOTS)/$(NAME).mp4
+	$(ADB) -s $(TV) shell rm /sdcard/smotor-record.mp4
+	# ffmpeg from the server image, so that nothing is installed on this machine.
+	docker run --rm -u $$(id -u):$$(id -g) -v "$(CURDIR)/$(SHOTS)":/w -w /w --entrypoint ffmpeg smotor-server \
+		-y -loglevel error -i $(NAME).mp4 -vf "fps=12,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" $(NAME).gif
