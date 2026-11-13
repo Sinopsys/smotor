@@ -60,7 +60,7 @@
 | `TMDB_TOKEN` | обложки, описания, актёры, серии | [TMDB → Settings → API](https://www.themoviedb.org/settings/api), строка **API Read Access Token** |
 | `OMDB_KEY` | рейтинги IMDb и Rotten Tomatoes | [omdbapi.com](https://www.omdbapi.com/apikey.aspx) |
 
-Записать их в файл `smotor.env` (`TMDB_TOKEN=…` и `OMDB_KEY=…`, по строке на ключ) и положить в `%AppData%\smotor\` на Windows или в `~/Library/Application Support/smotor/` на macOS. В Docker — в `.env`.
+Записать их в текстовый файл `smotor.env` или `smotor.env.txt` (`TMDB_TOKEN=…` и `OMDB_KEY=…`, по строке на ключ) и положить в `%AppData%\smotor\` на Windows или в `~/Library/Application Support/smotor/` на macOS. В Docker — в `.env`.
 
 ## Сборка из исходников
 

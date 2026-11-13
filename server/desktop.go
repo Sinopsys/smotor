@@ -47,10 +47,18 @@ func defaultDataDir() string {
 // KEY=value lines. The file may lie next to the program, which is how a copy
 // is handed over with its keys inside, or in the data folder, where it
 // survives replacing the program with a newer one. Variables already set win.
+//
+// "smotor.env.txt" is read as well: Windows hides extensions and Notepad adds
+// ".txt" on its own, so that is what a file made by hand is really called.
 func loadEnvFile() {
-	loadEnv(filepath.Join(programDir(), "smotor.env"))
+	dirs := []string{programDir()}
 	if desktop {
-		loadEnv(filepath.Join(defaultDataDir(), "smotor.env"))
+		dirs = append(dirs, defaultDataDir())
+	}
+	for _, dir := range dirs {
+		for _, name := range []string{"smotor.env", "smotor.env.txt"} {
+			loadEnv(filepath.Join(dir, name))
+		}
 	}
 }
 
@@ -62,12 +70,15 @@ func loadEnv(path string) {
 	defer file.Close()
 	lines := bufio.NewScanner(file)
 	for lines.Scan() {
-		key, value, ok := strings.Cut(strings.TrimSpace(lines.Text()), "=")
-		if !ok || strings.HasPrefix(key, "#") {
+		// Notepad may start the file with an invisible byte-order mark.
+		line := strings.TrimSpace(strings.TrimPrefix(lines.Text(), "\ufeff"))
+		key, value, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" || strings.HasPrefix(key, "#") {
 			continue
 		}
 		if _, set := os.LookupEnv(key); !set {
-			os.Setenv(key, strings.Trim(value, "\"'"))
+			os.Setenv(key, strings.Trim(strings.TrimSpace(value), "\"'"))
 		}
 	}
 }
