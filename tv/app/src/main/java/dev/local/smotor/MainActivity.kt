@@ -14,13 +14,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,6 +87,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         inFront = true
         screensaver = false
+        wakeKey = KeyEvent.KEYCODE_UNKNOWN
         lastInput = SystemClock.elapsedRealtime()
     }
 
@@ -163,7 +171,19 @@ private fun App(onPlay: (PlayRequest) -> Unit) {
     var query by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<Found?>(null) }
 
-    BackHandler(enabled = stack.isNotEmpty() && found == null) { stack.removeAt(stack.lastIndex) }
+    var leaving by remember { mutableStateOf(false) }
+    val activity = LocalContext.current as? ComponentActivity
+
+    // Back on the home screen asks first: one press too many must not close the app.
+    BackHandler(enabled = found == null) {
+        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else leaving = true
+    }
+
+    // A second OK while a page is still fading in must not open that page twice,
+    // or Back would have to be pressed once for each copy.
+    fun open(screen: Screen) {
+        if (stack.lastOrNull() != screen) stack.add(screen)
+    }
 
     val titles = Library.titles
     if (titles == null) {
@@ -184,25 +204,45 @@ private fun App(onPlay: (PlayRequest) -> Unit) {
                 titles = titles,
                 focusKey = homeFocus,
                 onFocus = { homeFocus = it },
-                onOpen = { stack.add(Screen.OfTitle(it.id)) },
+                onOpen = { open(Screen.OfTitle(it.id)) },
                 onPlay = onPlay,
-                onSearch = { stack.add(Screen.Search) },
+                onSearch = { open(Screen.Search) },
                 onFound = { found = it },
             )
             Screen.Search -> SearchScreen(
                 titles = titles,
                 query = query,
                 onQuery = { query = it },
-                onOpen = { stack.add(Screen.OfTitle(it.id)) },
+                onOpen = { open(Screen.OfTitle(it.id)) },
                 onFound = { found = it },
             )
             is Screen.OfTitle -> titles.firstOrNull { it.id == screen.id }?.let { title ->
-                TitleScreen(title, onPlay = onPlay, onOpen = { stack.add(Screen.OfTitle(it)) })
+                TitleScreen(title, onPlay = onPlay, onOpen = { open(Screen.OfTitle(it)) })
             }
         }
     }
 
     FoundSheet(found, onClose = { found = null })
+    if (leaving) LeaveDialog(onStay = { leaving = false }, onLeave = { activity?.finish() })
+}
+
+/** Asks before closing the app. Lives in its own window, so the home screen keeps its place. */
+@Composable
+private fun LeaveDialog(onStay: () -> Unit, onLeave: () -> Unit) {
+    Dialog(onDismissRequest = onStay) {
+        val stay = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { stay.requestFocus() } }
+        Column(
+            Modifier.width(420.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1B1D24)).padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Выйти из smotor?", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ActionButton("Остаться", Modifier.focusRequester(stay), primary = true, onClick = onStay)
+                ActionButton("Выйти", onClick = onLeave)
+            }
+        }
+    }
 }
 
 /** Shown instead of the app when the server has never answered. */
