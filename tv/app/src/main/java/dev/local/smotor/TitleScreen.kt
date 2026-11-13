@@ -162,11 +162,27 @@ private fun qualityName(source: Source, info: MediaInfo? = null): String =
 fun TitleScreen(title: Title, onPlay: (PlayRequest) -> Unit, onOpen: (titleId: String) -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Backdrop(title.meta?.backdropUrl, dimmed = title.isSeries)
-        if (title.isSeries) {
+        if (!title.playable) {
+            // The page can outlive its files: after a server restart a torrent
+            // has none until its description arrives again.
+            TitlePending(title)
+        } else if (title.isSeries) {
             SeriesScreen(title, onPlay, onOpen)
         } else {
             FilmScreen(title, onPlay, onOpen)
         }
+    }
+}
+
+/** A title whose files the server cannot name yet. */
+@Composable
+private fun TitlePending(title: Title) {
+    Column(Modifier.fillMaxSize().padding(start = Edge, end = Edge), verticalArrangement = Arrangement.Center) {
+        Text(title.title, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            "Сервер ещё получает описание раздачи. Страница откроется сама, как только файлы станут известны.",
+            color = Soft, fontSize = 16.sp, lineHeight = 23.sp, modifier = Modifier.padding(top = 12.dp).width(TextColumn),
+        )
     }
 }
 

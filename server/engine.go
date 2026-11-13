@@ -80,8 +80,15 @@ type TorrentInfo struct {
 func NewEngine(cacheDir string) (*Engine, error) {
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = cacheDir
+	cfg.DefaultStorage = newStorage(cacheDir)
 	cfg.Seed = false
 	cfg.ListenPort = 42069
+	if os.Getenv("SMOTOR_TCP_ONLY") == "1" {
+		// For networks (and test environments) where UDP does not work: no
+		// uTP and no DHT, so peers come from trackers and web seeds only.
+		cfg.DisableUTP = true
+		cfg.NoDHT = true
+	}
 	client, err := torrent.NewClient(cfg)
 	if err != nil {
 		return nil, err
@@ -155,7 +162,7 @@ func (e *Engine) Remove(id string) error {
 	if info := t.Info(); info != nil {
 		// The torrent's data lives in cacheDir/<name>. The name comes from the
 		// network, so only delete when it resolves to a direct child of cacheDir.
-		candidate := filepath.Join(e.cacheDir, info.BestName())
+		candidate := filepath.Join(e.cacheDir, cleanName(info.BestName()))
 		if filepath.Dir(candidate) == filepath.Clean(e.cacheDir) {
 			dataPath = candidate
 		}
@@ -165,7 +172,7 @@ func (e *Engine) Remove(id string) error {
 	delete(e.rates, t.InfoHash())
 	e.mu.Unlock()
 	if dataPath != "" {
-		return os.RemoveAll(dataPath)
+		return removeAll(dataPath)
 	}
 	return nil
 }
@@ -311,8 +318,14 @@ func (e *Engine) CachedFiles() []CachedFile {
 			if !ok {
 				continue
 			}
-			if stat, err := os.Stat(path); err == nil && stat.Size() > 0 {
-				out = append(out, CachedFile{TorrentID: id, Index: i, Bytes: diskUsage(stat), ModTime: stat.ModTime()})
+			stat, err := os.Stat(path)
+			if err != nil {
+				continue
+			}
+			// A file is there at its full length as soon as it is touched;
+			// what counts is how much of it is really on disk.
+			if bytes := diskUsage(path, stat); bytes > 0 {
+				out = append(out, CachedFile{TorrentID: id, Index: i, Bytes: bytes, ModTime: stat.ModTime()})
 			}
 		}
 	}
@@ -341,7 +354,7 @@ func (e *Engine) DropFileData(id string, index int) error {
 	if !ok {
 		return fmt.Errorf("file %q of torrent %s lies outside the cache", f.DisplayPath(), id)
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := dropData(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	// The client still believes it has these pieces; re-checking them is what
@@ -355,18 +368,8 @@ func (e *Engine) DropFileData(id string, index int) error {
 // pathOf is where the client keeps a file's data. Names come from the
 // network, so a path that leaves the cache directory is refused.
 func (e *Engine) pathOf(t *torrent.Torrent, f *torrent.File) (string, bool) {
-	info := t.Info()
-	parts := []string{e.cacheDir, info.BestName()}
-	if info.IsDir() {
-		fileInfo := f.FileInfo()
-		parts = append(parts, fileInfo.BestPath()...)
-	}
-	path := filepath.Join(parts...)
-	rel, err := filepath.Rel(e.cacheDir, path)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return path, true
+	fileInfo := f.FileInfo()
+	return insideDir(e.cacheDir, relPath(t.Info(), &fileInfo))
 }
 
 func (e *Engine) sampleRates() {

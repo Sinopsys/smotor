@@ -12,7 +12,7 @@ services:
     network_mode: host
     env_file: .env
     volumes:
-      - data:/data
-
-volumes:
-  data:
+      # A plain folder next to this file, not a Docker volume: "docker system
+      # prune --volumes" deletes volumes of stopped containers, and once took
+      # a whole library with it.
+      - ./data:/data

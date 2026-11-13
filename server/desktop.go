@@ -5,7 +5,6 @@ package main
 
 import (
 	"bufio"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -76,11 +75,26 @@ func loadEnv(path string) {
 // logToFile sends the log to the data directory: a program started by a
 // double click has no terminal to print to.
 func logToFile(dataDir string) {
-	file, err := os.OpenFile(filepath.Join(dataDir, "smotor.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	path := filepath.Join(dataDir, "smotor.log")
+	// One previous log is kept: the run that went wrong is usually not the current one.
+	os.Rename(path, filepath.Join(dataDir, "smotor.previous.log"))
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return
 	}
-	log.SetOutput(io.MultiWriter(os.Stderr, file))
+	log.SetOutput(fileFirst{file})
+}
+
+// fileFirst writes the log to its file and then, as a courtesy, to the
+// terminal. A program without a console window has no terminal, and writing
+// there fails; that must not cost the line in the file (it once did: the
+// first Windows build left an empty log).
+type fileFirst struct{ file *os.File }
+
+func (w fileFirst) Write(line []byte) (int, error) {
+	n, err := w.file.Write(line)
+	os.Stderr.Write(line)
+	return n, err
 }
 
 // alreadyRunning reports whether a smotor server answers at url: a second

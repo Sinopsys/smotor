@@ -83,6 +83,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/status", a.status)
 	mux.HandleFunc("PUT /api/awake", a.setAwake)
 	mux.HandleFunc("POST /api/quit", a.quitProgram)
+	mux.HandleFunc("GET /api/log", a.showLog)
 
 	// Finding something new.
 	mux.HandleFunc("GET /api/discover", a.discover)
@@ -550,6 +551,30 @@ func (a *API) setAwake(w http.ResponseWriter, r *http.Request) {
 		log.Printf("save sleep setting: %v", err)
 	}
 	writeJSON(w, http.StatusOK, a.awake.Status())
+}
+
+// showLog serves the log of a desktop copy, the previous run first: when
+// something went wrong, that is usually the run that was just restarted.
+func (a *API) showLog(w http.ResponseWriter, r *http.Request) {
+	if !desktop {
+		writeError(w, http.StatusNotFound, "this server's log is the container's output")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	for _, part := range []struct{ name, heading string }{
+		{"smotor.previous.log", "===== предыдущий запуск ====="},
+		{"smotor.log", "===== этот запуск ====="},
+	} {
+		data, err := os.ReadFile(filepath.Join(a.dataDir, part.name))
+		if err != nil {
+			continue
+		}
+		// The end is what matters; a long run's log would not fit a page.
+		if limit := 400 << 10; len(data) > limit {
+			data = data[len(data)-limit:]
+		}
+		fmt.Fprintf(w, "%s\n%s\n", part.heading, data)
+	}
 }
 
 // quitProgram stops a desktop copy; the page is the only way out where

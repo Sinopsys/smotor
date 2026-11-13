@@ -1,7 +1,6 @@
 package main
 
 import (
-	"io/fs"
 	"syscall"
 	"unsafe"
 )
@@ -21,7 +20,3 @@ func diskSpace(dir string) (free, total int64) {
 	}
 	return int64(available), int64(size)
 }
-
-// diskUsage is the space a file takes. NTFS reserves a torrent's file in full
-// as soon as its last piece is written, so the length is the honest answer.
-func diskUsage(info fs.FileInfo) int64 { return info.Size() }

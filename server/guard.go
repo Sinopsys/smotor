@@ -106,12 +106,15 @@ func (g *Guard) isLocal(remote string) bool {
 	if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return true
 	}
-	for _, network := range g.networks() {
+	networks := g.networks()
+	for _, network := range networks {
 		if network.Contains(ip) {
 			return true
 		}
 	}
-	return false
+	// When the system will not say which networks it is on, do not lock the
+	// household out: home addresses are let in, the internet still is not.
+	return len(networks) == 0 && ip.IsPrivate()
 }
 
 // networks lists the subnets of this computer's interfaces; re-read now and

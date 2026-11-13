@@ -77,7 +77,7 @@ func trayIcon() []byte {
 		}
 	}
 	imageBytes := uint32(40 + len(pixels) + len(mask))
-	write(uint16(0), uint16(1), uint16(1))                                      // file header: one icon
+	write(uint16(0), uint16(1), uint16(1))                                     // file header: one icon
 	write(uint8(size), uint8(size), uint8(0), uint8(0), uint16(1), uint16(32)) // directory entry
 	write(imageBytes, uint32(22))
 	write(uint32(40), int32(size), int32(size*2), uint16(1), uint16(32)) // bitmap header; height counts the mask too

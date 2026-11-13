@@ -5,6 +5,9 @@ local.mk
 # Android's throwaway debug key and cannot install over an official one.
 tv/debug.keystore
 
+# the server's database and downloads
+/data/
+
 # build output
 build/
 dist/

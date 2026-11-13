@@ -15,7 +15,7 @@ BUILD_NAME   := $(shell date +%Y.%m.%d-%H%M)
 
 GRADLE_FLAGS := -PbuildNumber=$(BUILD_NUMBER) -PbuildName=$(BUILD_NAME) $(if $(SERVER_URL),-PserverUrl=$(SERVER_URL))
 
-.PHONY: up down logs tv-image tv install tv-setup publish desktop desktop-family desktop-tv need-tv
+.PHONY: up down logs tv-image tv install tv-setup publish desktop desktop-family desktop-tv desktop-test need-tv
 
 up:            ## build and start the server
 	SMOTOR_VERSION=$(BUILD_NAME) docker compose up -d --build
@@ -71,6 +71,16 @@ desktop: desktop-tv         ## Windows and macOS programs with the TV app inside
 
 desktop-family: desktop-tv  ## the same with this machine's catalogue keys inside; never publish these
 	$(DESKTOP) /src/.env
+
+# Starts the Windows program from dist/ under Wine and plays a film through it.
+# It needs port 8090, so the server is stopped for the duration. It is only
+# stopped, never removed: its data is a folder, not a volume, but do not run
+# "docker system prune" while a test is going.
+desktop-test:    ## run the Windows build under Wine (after make desktop)
+	docker build --network host -q -t smotor-wine-test packaging/wine-test
+	-docker compose stop
+	-docker run --rm --network host -v "$(CURDIR)/dist/windows/smotor":/win -v "$(CURDIR)/packaging/wine-test/run.sh":/run.sh:ro smotor-wine-test sh /run.sh
+	docker compose start
 
 # Pictures for the README, taken from the TV.
 NAME    ?= shot

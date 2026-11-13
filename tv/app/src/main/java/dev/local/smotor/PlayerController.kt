@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
@@ -424,6 +425,9 @@ class PlayerController(
         }
     }
 
+    private fun httpStatus(e: PlaybackException): Int? =
+        generateSequence(e.cause) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+
     override fun onPlayerError(e: PlaybackException) {
         problem = when (e.errorCode) {
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
@@ -437,13 +441,25 @@ class PlayerController(
                 retry = false,
             )
 
+            // The server is there and said no: its own words help more than a guess.
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> Problem(
+                "Сервер отказался отдать видео",
+                "${Api.baseUrl} ответил ошибкой${httpStatus(e)?.let { " $it" }.orEmpty()}. Подробности в журнале сервера.",
+                retry = true,
+            )
+
+            // Connected, but no data came in time: the server is busy or the swarm is slow.
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> Problem(
+                "Сервер долго не присылает видео",
+                "${Api.baseUrl} на связи, но данные не идут: он занят или у раздачи нет источников.",
+                retry = true,
+            )
+
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
             PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
             -> Problem(
                 "Сервер перестал отвечать",
-                "Поток с ${Api.baseUrl} оборвался. Проверь сервер и сеть.",
+                "Поток с ${Api.baseUrl} оборвался. Проверь сервер и сеть.\n${e.errorCodeName}${e.cause?.message?.let { ": $it" }.orEmpty()}",
                 retry = true,
             )
 

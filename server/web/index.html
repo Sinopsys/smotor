@@ -110,8 +110,11 @@
 
     <div id="quitBlock" hidden>
       <h2>Программа</h2>
-      <button class="ghost danger" id="quit">Выйти из smotor</button>
-      <div class="hint">Сервер остановится, телевизор перестанет видеть библиотеку. Запускается снова двойным щелчком по программе.</div>
+      <div class="row">
+        <a href="/api/log" target="_blank"><button class="ghost" type="button">Открыть журнал</button></a>
+        <button class="ghost danger" id="quit">Выйти из smotor</button>
+      </div>
+      <div class="hint">Журнал — что программа делала в этот и в прошлый запуск; его стоит прислать, если что-то не работает. «Выйти» останавливает сервер; запускается снова двойным щелчком по программе.</div>
     </div>
   </details>
 

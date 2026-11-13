@@ -46,6 +46,7 @@ type SubtitleTrack struct {
 func Probe(ctx context.Context, streamURL string) (*MediaInfo, error) {
 	cmd := exec.CommandContext(ctx, ffprobePath(),
 		"-v", "error", "-print_format", "json", "-show_format", "-show_streams", streamURL)
+	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
