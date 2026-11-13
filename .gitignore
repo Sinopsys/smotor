@@ -12,3 +12,6 @@ dist/
 .kotlin/
 *.apk
 *.idsig
+
+# recordings are kept as GIFs; the source videos stay local
+docs/screenshots/*.mp4
