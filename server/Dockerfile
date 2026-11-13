@@ -7,7 +7,8 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /smotor .
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates
+# ffprobe reads track lists; ffmpeg will transcode.
+RUN apk add --no-cache ca-certificates ffmpeg
 COPY --from=build /smotor /usr/local/bin/smotor
 VOLUME /data
 EXPOSE 8090 42069/tcp 42069/udp

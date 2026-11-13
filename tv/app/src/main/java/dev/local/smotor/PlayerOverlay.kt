@@ -68,8 +68,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private val Accent = Color(0xFFF5B83D)
-private val Soft = Color.White.copy(alpha = 0.72f)
 private val EdgePadding = 48.dp
 
 private const val SHOW_MS = 260

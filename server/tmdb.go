@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,12 +15,21 @@ import (
 
 // Meta is what the catalogue knows about a torrent beyond its files.
 type Meta struct {
-	Title    string  `json:"title"`
-	Year     int     `json:"year,omitempty"`
-	Overview string  `json:"overview,omitempty"`
-	Poster   string  `json:"poster,omitempty"`   // URL path on this server
-	Backdrop string  `json:"backdrop,omitempty"` // URL path on this server
-	Rating   float64 `json:"rating,omitempty"`
+	Title    string   `json:"title"`
+	Year     int      `json:"year,omitempty"`
+	Overview string   `json:"overview,omitempty"`
+	Poster   string   `json:"poster,omitempty"`   // URL path on this server
+	Backdrop string   `json:"backdrop,omitempty"` // URL path on this server
+	Runtime  int      `json:"runtime,omitempty"`  // minutes
+	Genres   []string `json:"genres,omitempty"`
+
+	Rating         float64 `json:"rating,omitempty"`         // TMDB users, 0-10
+	IMDbRating     float64 `json:"imdbRating,omitempty"`     // 0-10
+	RottenTomatoes int     `json:"rottenTomatoes,omitempty"` // critics, percent
+
+	IMDbID string `json:"imdbId,omitempty"`
+	// RatingsChecked is set once OMDb was asked, so a title it does not know is not asked about forever.
+	RatingsChecked bool `json:"ratingsChecked,omitempty"`
 }
 
 type TMDB struct {
@@ -32,6 +42,7 @@ func NewTMDB(token string) *TMDB {
 }
 
 type tmdbResult struct {
+	ID           int     `json:"id"`
 	MediaType    string  `json:"media_type"`
 	Title        string  `json:"title"`
 	Name         string  `json:"name"`
@@ -89,6 +100,10 @@ func (t *TMDB) Lookup(ctx context.Context, torrentName string) (*Meta, error) {
 	if best.BackdropPath != "" {
 		meta.Backdrop = "/api/image/w1280" + best.BackdropPath
 	}
+	if err := t.addDetails(ctx, best, meta); err != nil {
+		// The card is still worth showing without runtime and genres.
+		log.Printf("tmdb details for %q: %v", meta.Title, err)
+	}
 	if meta.Overview == "" {
 		// Not everything is described in Russian; English beats an empty card.
 		if english, err := t.search(ctx, title, "en-US"); err == nil {
@@ -100,29 +115,64 @@ func (t *TMDB) Lookup(ctx context.Context, torrentName string) (*Meta, error) {
 	return meta, nil
 }
 
+// addDetails fills in what the search result does not carry.
+func (t *TMDB) addDetails(ctx context.Context, r *tmdbResult, meta *Meta) error {
+	var details struct {
+		Runtime        int   `json:"runtime"`
+		EpisodeRunTime []int `json:"episode_run_time"`
+		Genres         []struct {
+			Name string `json:"name"`
+		} `json:"genres"`
+		IMDbID      string `json:"imdb_id"`
+		ExternalIDs struct {
+			IMDbID string `json:"imdb_id"`
+		} `json:"external_ids"`
+	}
+	path := fmt.Sprintf("/3/%s/%d?language=ru-RU&append_to_response=external_ids", r.MediaType, r.ID)
+	if err := t.get(ctx, path, &details); err != nil {
+		return err
+	}
+	meta.Runtime = details.Runtime
+	if meta.Runtime == 0 && len(details.EpisodeRunTime) > 0 {
+		meta.Runtime = details.EpisodeRunTime[0]
+	}
+	for _, g := range details.Genres {
+		meta.Genres = append(meta.Genres, g.Name)
+	}
+	meta.IMDbID = details.IMDbID
+	if meta.IMDbID == "" {
+		meta.IMDbID = details.ExternalIDs.IMDbID
+	}
+	return nil
+}
+
 func (t *TMDB) search(ctx context.Context, query, language string) ([]tmdbResult, error) {
 	q := url.Values{"query": {query}, "language": {language}, "include_adult": {"false"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.themoviedb.org/3/search/multi?"+q.Encode(), nil)
-	if err != nil {
+	var body struct {
+		Results []tmdbResult `json:"results"`
+	}
+	if err := t.get(ctx, "/3/search/multi?"+q.Encode(), &body); err != nil {
 		return nil, err
+	}
+	return body.Results, nil
+}
+
+func (t *TMDB) get(ctx context.Context, pathAndQuery string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.themoviedb.org"+pathAndQuery, nil)
+	if err != nil {
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+t.token)
 	req.Header.Set("Accept", "application/json")
 	res, err := t.client.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tmdb search: HTTP %d", res.StatusCode)
+		return fmt.Errorf("tmdb: HTTP %d", res.StatusCode)
 	}
-	var body struct {
-		Results []tmdbResult `json:"results"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
-		return nil, err
-	}
-	return body.Results, nil
+	return json.NewDecoder(res.Body).Decode(out)
 }
 
 // pick prefers a film or series from the wanted year, else the first one.

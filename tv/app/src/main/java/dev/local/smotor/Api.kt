@@ -3,6 +3,7 @@ package dev.local.smotor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -15,8 +16,27 @@ data class Meta(
     val overview: String,
     val posterUrl: String?,
     val backdropUrl: String?,
+    val runtimeMinutes: Int,
+    val genres: List<String>,
     val rating: Double,
+    val imdbRating: Double,
+    val rottenTomatoes: Int,
 )
+
+data class VideoInfo(val codec: String, val width: Int, val height: Int, val hdr: Boolean)
+
+/** [index] counts audio tracks only, in file order. */
+data class AudioTrack(
+    val index: Int,
+    val language: String,
+    val title: String,
+    val codec: String,
+    val channels: Int,
+    val default: Boolean,
+)
+
+/** What is inside one video file, as read by the server. */
+data class MediaInfo(val durationSeconds: Double, val video: VideoInfo?, val audio: List<AudioTrack>)
 
 data class Torrent(
     val id: String,
@@ -40,13 +60,41 @@ object Api {
 
     fun streamUrl(torrent: Torrent, file: TorrentFile) = "$baseUrl/stream/${torrent.id}/${file.index}"
 
-    suspend fun torrents(): List<Torrent> = withContext(Dispatchers.IO) {
-        val connection = URL("$baseUrl/api/torrents").openConnection() as HttpURLConnection
+    suspend fun torrents(): List<Torrent> = parse(JSONArray(get("/api/torrents", readTimeoutMs = 4000)))
+
+    /**
+     * Tracks inside a file. The first request for a file makes the server read
+     * its headers out of the swarm, which can take a while.
+     */
+    suspend fun media(torrentId: String, fileIndex: Int): MediaInfo {
+        val json = JSONObject(get("/api/torrents/$torrentId/files/$fileIndex/media", readTimeoutMs = 100_000))
+        val video = json.optJSONObject("video")?.let {
+            VideoInfo(it.getString("codec"), it.optInt("width"), it.optInt("height"), it.optBoolean("hdr"))
+        }
+        val audio = json.getJSONArray("audio")
+        return MediaInfo(
+            durationSeconds = json.optDouble("duration", 0.0),
+            video = video,
+            audio = List(audio.length()) { i ->
+                val a = audio.getJSONObject(i)
+                AudioTrack(
+                    index = a.getInt("index"),
+                    language = a.optString("language"),
+                    title = a.optString("title"),
+                    codec = a.optString("codec"),
+                    channels = a.optInt("channels"),
+                    default = a.optBoolean("default"),
+                )
+            },
+        )
+    }
+
+    private suspend fun get(path: String, readTimeoutMs: Int): String = withContext(Dispatchers.IO) {
+        val connection = URL(baseUrl + path).openConnection() as HttpURLConnection
         connection.connectTimeout = 4000
-        connection.readTimeout = 4000
+        connection.readTimeout = readTimeoutMs
         try {
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            parse(JSONArray(body))
+            connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
             connection.disconnect()
         }
@@ -62,7 +110,11 @@ object Api {
                 overview = m.optString("overview"),
                 posterUrl = m.optString("poster").takeIf { it.isNotEmpty() }?.let { baseUrl + it },
                 backdropUrl = m.optString("backdrop").takeIf { it.isNotEmpty() }?.let { baseUrl + it },
+                runtimeMinutes = m.optInt("runtime"),
+                genres = m.optJSONArray("genres")?.let { g -> List(g.length()) { g.getString(it) } }.orEmpty(),
                 rating = m.optDouble("rating", 0.0),
+                imdbRating = m.optDouble("imdbRating", 0.0),
+                rottenTomatoes = m.optInt("rottenTomatoes"),
             )
         }
         Torrent(

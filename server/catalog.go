@@ -18,12 +18,18 @@ type Catalog struct {
 	engine   *Engine
 	store    *Store
 	tmdb     *TMDB
+	omdb     *OMDb // nil without an OMDb key: no IMDb or Rotten Tomatoes ratings
 	imageDir string
 	client   *http.Client
+
+	// After an OMDb failure (bad key, quota, outage) ratings wait until this time.
+	ratingsRetryAt time.Time
 }
 
-func NewCatalog(engine *Engine, store *Store, tmdb *TMDB, imageDir string) *Catalog {
-	return &Catalog{engine: engine, store: store, tmdb: tmdb, imageDir: imageDir, client: &http.Client{Timeout: 30 * time.Second}}
+const ratingsRetryDelay = 10 * time.Minute
+
+func NewCatalog(engine *Engine, store *Store, tmdb *TMDB, omdb *OMDb, imageDir string) *Catalog {
+	return &Catalog{engine: engine, store: store, tmdb: tmdb, omdb: omdb, imageDir: imageDir, client: &http.Client{Timeout: 30 * time.Second}}
 }
 
 func (c *Catalog) Run(ctx context.Context) {
@@ -40,23 +46,49 @@ func (c *Catalog) Run(ctx context.Context) {
 			if !t.Ready {
 				continue
 			}
-			known, err := c.store.HasMeta(t.ID)
-			if err != nil || known {
-				continue
-			}
-			meta, err := c.tmdb.Lookup(ctx, t.Name)
+			meta, known, err := c.store.Meta(t.ID)
 			if err != nil {
-				log.Printf("tmdb lookup for %q: %v (will retry)", t.Name, err)
+				log.Printf("read metadata for %s: %v", t.ID, err)
 				continue
 			}
-			if err := c.store.SaveMeta(t.ID, meta); err != nil {
-				log.Printf("save metadata for %s: %v", t.ID, err)
-			} else if meta != nil {
-				log.Printf("matched %q to %q (%d)", t.Name, meta.Title, meta.Year)
-			} else {
-				log.Printf("no TMDB match for %q", t.Name)
+			if !known {
+				meta = c.lookup(ctx, t)
+			}
+			if meta != nil && c.omdb != nil && meta.IMDbID != "" && !meta.RatingsChecked && time.Now().After(c.ratingsRetryAt) {
+				c.addRatings(ctx, t.ID, meta)
 			}
 		}
+	}
+}
+
+func (c *Catalog) lookup(ctx context.Context, t TorrentInfo) *Meta {
+	meta, err := c.tmdb.Lookup(ctx, t.Name)
+	if err != nil {
+		log.Printf("tmdb lookup for %q: %v (will retry)", t.Name, err)
+		return nil
+	}
+	if err := c.store.SaveMeta(t.ID, meta); err != nil {
+		log.Printf("save metadata for %s: %v", t.ID, err)
+		return nil
+	}
+	if meta != nil {
+		log.Printf("matched %q to %q (%d)", t.Name, meta.Title, meta.Year)
+	} else {
+		log.Printf("no TMDB match for %q", t.Name)
+	}
+	return meta
+}
+
+func (c *Catalog) addRatings(ctx context.Context, id string, meta *Meta) {
+	imdb, rottenTomatoes, err := c.omdb.Ratings(ctx, meta.IMDbID)
+	if err != nil {
+		c.ratingsRetryAt = time.Now().Add(ratingsRetryDelay)
+		log.Printf("omdb ratings for %q: %v (next attempt in %s)", meta.Title, err, ratingsRetryDelay)
+		return
+	}
+	meta.IMDbRating, meta.RottenTomatoes, meta.RatingsChecked = imdb, rottenTomatoes, true
+	if err := c.store.SaveMeta(id, meta); err != nil {
+		log.Printf("save ratings for %s: %v", id, err)
 	}
 }
 

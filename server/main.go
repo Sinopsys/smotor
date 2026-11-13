@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,13 +45,19 @@ func main() {
 	}
 	log.Printf("restored %d torrent(s), listening on %s", len(saved), *listen)
 
-	api := &API{engine: engine, store: store}
+	api := &API{engine: engine, store: store, selfURL: loopbackURL(*listen)}
 	if token := os.Getenv("TMDB_TOKEN"); token != "" {
 		imageDir := filepath.Join(*dataDir, "images")
 		if err := os.MkdirAll(imageDir, 0o755); err != nil {
 			log.Fatalf("create image dir: %v", err)
 		}
-		api.catalog = NewCatalog(engine, store, NewTMDB(token), imageDir)
+		var omdb *OMDb
+		if key := os.Getenv("OMDB_KEY"); key != "" {
+			omdb = NewOMDb(key)
+		} else {
+			log.Print("OMDB_KEY is not set: no IMDb or Rotten Tomatoes ratings")
+		}
+		api.catalog = NewCatalog(engine, store, NewTMDB(token), omdb, imageDir)
 		go api.catalog.Run(context.Background())
 	} else {
 		log.Print("TMDB_TOKEN is not set: no posters or descriptions")
@@ -65,4 +72,16 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// loopbackURL is the address of this server as seen from inside its own container.
+func loopbackURL(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "http://127.0.0.1:8090"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }

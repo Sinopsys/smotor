@@ -179,6 +179,21 @@ func (e *Engine) describe(t *torrent.Torrent) TorrentInfo {
 	return info
 }
 
+// HasFile reports whether the torrent's metadata is known and it has that file.
+func (e *Engine) HasFile(id string, index int) error {
+	t, err := e.find(id)
+	if err != nil {
+		return err
+	}
+	if t.Info() == nil {
+		return ErrNoMetadata
+	}
+	if index < 0 || index >= len(t.Files()) {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // OpenFile returns a seekable reader over one file of the torrent. Reading
 // blocks until the needed pieces arrive; pieces near the position get priority.
 func (e *Engine) OpenFile(id string, index int) (torrent.Reader, string, error) {

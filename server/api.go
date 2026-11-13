@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -18,6 +21,9 @@ type API struct {
 	engine  *Engine
 	store   *Store
 	catalog *Catalog // nil when no TMDB token is configured
+	selfURL string   // how ffprobe reaches this server's own streams
+
+	probing sync.Mutex // one ffprobe at a time; each one pulls pieces from the swarm
 }
 
 // torrentView is a torrent as the clients see it: engine state plus metadata.
@@ -31,6 +37,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/torrents", a.listTorrents)
 	mux.HandleFunc("POST /api/torrents", a.addTorrent)
 	mux.HandleFunc("DELETE /api/torrents/{id}", a.deleteTorrent)
+	mux.HandleFunc("GET /api/torrents/{id}/files/{file}/media", a.media)
 	mux.HandleFunc("GET /stream/{id}/{file}", a.stream)
 	mux.HandleFunc("HEAD /stream/{id}/{file}", a.stream)
 	if a.catalog != nil {
@@ -95,6 +102,46 @@ func (a *API) deleteTorrent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// media returns the tracks inside a file. The first call for a file runs
+// ffprobe and can take a while on a cold torrent; the result is kept.
+func (a *API) media(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	index, err := strconv.Atoi(r.PathValue("file"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "bad file index")
+		return
+	}
+	switch err := a.engine.HasFile(id, index); {
+	case errors.Is(err, ErrNoMetadata):
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	a.probing.Lock()
+	defer a.probing.Unlock()
+	info, err := a.store.Probe(id, index)
+	if err != nil {
+		log.Printf("read probe of %s/%d: %v", id, index, err)
+	}
+	if info == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		info, err = Probe(ctx, fmt.Sprintf("%s/stream/%s/%d", a.selfURL, id, index))
+		if err != nil {
+			log.Printf("probe %s/%d: %v", id, index, err)
+			writeError(w, http.StatusBadGateway, "could not read the file's tracks")
+			return
+		}
+		if err := a.store.SaveProbe(id, index, info); err != nil {
+			log.Printf("save probe of %s/%d: %v", id, index, err)
+		}
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func (a *API) stream(w http.ResponseWriter, r *http.Request) {

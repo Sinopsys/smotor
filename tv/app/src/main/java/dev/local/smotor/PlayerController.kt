@@ -44,6 +44,8 @@ class PlayerController(
     private val player: ExoPlayer,
     private val scope: CoroutineScope,
     private val torrentId: String?,
+    /** Audio track picked before playback (counted among audio tracks), if any. */
+    private val preferredAudio: Int?,
 ) : Player.Listener {
 
     var controlsVisible by mutableStateOf(false); private set
@@ -74,6 +76,7 @@ class PlayerController(
     private var flashJob: Job? = null
     private var noticeJob: Job? = null
     private var backConsumed = false
+    private var preferredAudioApplied = false
     private var flashToken = 0
 
     init {
@@ -340,6 +343,14 @@ class PlayerController(
     // ---- player events ----
 
     override fun onTracksChanged(tracks: Tracks) {
+        if (!preferredAudioApplied && preferredAudio != null && tracks.groups.isNotEmpty()) {
+            preferredAudioApplied = true
+            val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                .flatMap { group -> (0 until group.length).map { group to it } }
+            audio.getOrNull(preferredAudio)?.let { (group, index) ->
+                if (!group.isTrackSelected(index)) selectTrack(C.TRACK_TYPE_AUDIO, group, index)
+            }
+        }
         val audioTracks = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
         val hasText = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
         buttons = buildList {

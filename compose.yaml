@@ -2,7 +2,10 @@
 # API on the LAN at http://<this machine>:8090.
 services:
   server:
-    build: ./server
+    build:
+      context: ./server
+      # The default bridge's DNS times out on this machine; build on the host network.
+      network: host
     image: smotor-server
     network_mode: host
     env_file: .env

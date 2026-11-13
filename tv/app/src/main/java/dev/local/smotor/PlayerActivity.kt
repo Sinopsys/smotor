@@ -61,7 +61,8 @@ class PlayerActivity : ComponentActivity() {
 
         val exo = ExoPlayer.Builder(this).build()
         val mainScope = MainScope()
-        val playerController = PlayerController(exo, mainScope, intent.getStringExtra(EXTRA_TORRENT_ID))
+        val preferredAudio = intent.getIntExtra(EXTRA_AUDIO_INDEX, -1).takeIf { it >= 0 }
+        val playerController = PlayerController(exo, mainScope, intent.getStringExtra(EXTRA_TORRENT_ID), preferredAudio)
         player = exo
         scope = mainScope
         controller = playerController
@@ -72,7 +73,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         exo.setMediaItem(mediaItem(url))
-        val resumeAt = positions.getLong(positionKey, 0)
+        val resumeAt = if (intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else positions.getLong(positionKey, 0)
         if (resumeAt > 0) {
             exo.seekTo(resumeAt)
             playerController.showNotice("Продолжаем с ${formatTime(resumeAt)}")
@@ -131,6 +132,8 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_TORRENT_ID = "torrentId"
         const val EXTRA_FILE_INDEX = "fileIndex"
+        const val EXTRA_AUDIO_INDEX = "audioIndex"
+        const val EXTRA_START_OVER = "startOver"
         const val EXTRA_SUBTITLE_URLS = "subtitleUrls"
         const val EXTRA_SUBTITLE_LABELS = "subtitleLabels"
     }
