@@ -31,6 +31,11 @@ $2
 Откроется страница smotor в браузере. Телевизор в той же сети Wi-Fi найдёт
 программу сам: вверху страницы появится «Приложение smotor на ТВ: подключено».
 
+ПРИЛОЖЕНИЕ ДЛЯ ТЕЛЕВИЗОРА
+Файл smotor-tv.apk лежит рядом. Поставить его на телевизор можно с флешки
+или открыв на телевизоре адрес со страницы smotor («Дополнительно»),
+например в приложении Downloader. Дальше приложение обновляется само.
+
 ПРИ ПЕРВОМ ЗАПУСКЕ
 $4
 
@@ -59,6 +64,7 @@ if fetch https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-m
 	unzip -q -o -j "$CACHE/ffmpeg-win64.zip" '*/bin/ffprobe.exe' -d "$W"
 fi
 [ -z "$KEYS" ] || grep -E '^(TMDB_TOKEN|OMDB_KEY)=' "$KEYS" > "$W/smotor.env"
+cp "$OUT/smotor-tv.apk" "$OUT/version.json" "$W/"
 readme "$W/ПРОЧТИ.txt" \
 	"Двойной щелчок по smotor.exe. Рядом с часами появится жёлтый кружок." \
 	"Правый щелчок по жёлтому кружку рядом с часами → «Выйти»." \
@@ -78,6 +84,9 @@ mac() { # mac <folder> <GOARCH> <ffprobe arch>
 		chmod +x "$A/MacOS/ffprobe"
 	fi
 	[ -z "$KEYS" ] || grep -E '^(TMDB_TOKEN|OMDB_KEY)=' "$KEYS" > "$A/MacOS/smotor.env"
+	# Inside the bundle, where the server looks for it; and beside it, to carry to a TV on a stick.
+	cp "$OUT/smotor-tv.apk" "$OUT/version.json" "$A/MacOS/"
+	cp "$OUT/smotor-tv.apk" "$OUT/$1/"
 	cat > "$A/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

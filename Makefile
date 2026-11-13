@@ -15,7 +15,7 @@ BUILD_NAME   := $(shell date +%Y.%m.%d-%H%M)
 
 GRADLE_FLAGS := -PbuildNumber=$(BUILD_NUMBER) -PbuildName=$(BUILD_NAME) $(if $(SERVER_URL),-PserverUrl=$(SERVER_URL))
 
-.PHONY: up down logs tv-image tv install tv-setup publish desktop desktop-family need-tv
+.PHONY: up down logs tv-image tv install tv-setup publish desktop desktop-family desktop-tv need-tv
 
 up:            ## build and start the server
 	SMOTOR_VERSION=$(BUILD_NAME) docker compose up -d --build
@@ -58,8 +58,16 @@ publish: tv    ## build the TV app and put it on the server; TVs then offer to u
 DESKTOP = docker run --rm --network host -v "$(CURDIR)":/src -v smotor-go-cache:/go \
 	-e CGO_ENABLED=0 -e OWNER=$$(id -u):$$(id -g) golang:1.27-alpine sh /src/packaging/desktop.sh $(BUILD_NAME)
 
-desktop:         ## Windows and macOS programs, fit to publish: no keys inside
+# The TV app that ships with the programs: built without this machine's server
+# address, since it will look for a server on somebody else's network.
+desktop-tv:
+	$(MAKE) tv SERVER_URL= BUILD_NUMBER=$(BUILD_NUMBER) BUILD_NAME=$(BUILD_NAME)
+	mkdir -p dist
+	cp $(APK) dist/smotor-tv.apk
+	printf '{"versionCode": %s, "versionName": "%s"}\n' $(BUILD_NUMBER) $(BUILD_NAME) > dist/version.json
+
+desktop: desktop-tv         ## Windows and macOS programs with the TV app inside, fit to publish: no keys
 	$(DESKTOP)
 
-desktop-family:  ## the same with this machine's catalogue keys inside; never publish these
+desktop-family: desktop-tv  ## the same with this machine's catalogue keys inside; never publish these
 	$(DESKTOP) /src/.env

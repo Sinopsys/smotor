@@ -647,7 +647,15 @@ type AppVersion struct {
 	Size        int64  `json:"size"`
 }
 
-func (a *API) appDir() string { return filepath.Join(a.dataDir, "app") }
+// appDir is where the TV app's build lies: published into the data directory
+// (make publish), or, for a desktop copy, shipped next to the program, so that
+// replacing the program's folder also brings the TVs a new app.
+func (a *API) appDir() string {
+	if desktop && fileExists(filepath.Join(programDir(), "smotor-tv.apk")) {
+		return programDir()
+	}
+	return filepath.Join(a.dataDir, "app")
+}
 
 func (a *API) readAppVersion() (*AppVersion, error) {
 	data, err := os.ReadFile(filepath.Join(a.appDir(), "version.json"))

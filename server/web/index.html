@@ -355,7 +355,8 @@ async function refreshStatus() {
       el('a', { href: status.update.url, target: '_blank', rel: 'noopener', textContent: 'Скачать' }));
   }
   $('app').textContent = status.app
-    ? `На сервере лежит сборка ${status.app.versionName} (${size(status.app.size)}). Телевизоры предложат обновиться сами.`
+    ? `Сборка ${status.app.versionName} (${size(status.app.size)}). Телевизоры, где smotor уже стоит, предложат обновиться сами. `
+      + `Чтобы поставить на новый телевизор, открой на нём адрес http://${location.host}/app.apk (например, в приложении Downloader).`
     : 'Сборка приложения на сервер не выложена. Команда: make publish';
 }
 
